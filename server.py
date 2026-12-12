@@ -158,4 +158,5 @@ if __name__ == "__main__":
     lan_mode = os.getenv("JARVIS_LAN") == "1"
     if lan_mode and not os.getenv("JARVIS_API_TOKEN"):
         raise SystemExit("Définis JARVIS_API_TOKEN avant d'activer l'accès Wi-Fi.")
-    app.run(host="0.0.0.0" if lan_mode else "127.0.0.1", port=5000, use_reloader=False)
+    port = int(os.getenv("JARVIS_PORT", "5000"))
+    app.run(host="0.0.0.0" if lan_mode else "127.0.0.1", port=port, use_reloader=False)

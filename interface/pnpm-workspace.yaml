@@ -2,4 +2,6 @@ packages:
   - .
 
 allowBuilds:
+  onnxruntime-node: false
   electron-winstaller: true
+  protobufjs: true

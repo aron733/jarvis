@@ -1,8 +1,20 @@
 const path = require("node:path");
 const { spawn } = require("node:child_process");
+const net = require("node:net");
 const { app, BrowserWindow, dialog } = require("electron");
 
 let backend;
+
+function findAvailablePort() {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", () => {
+      const { port } = probe.address();
+      probe.close(error => error ? reject(error) : resolve(port));
+    });
+  });
+}
 
 function getBackendPath() {
   const executable = process.platform === "win32" ? "jarvis-backend.exe" : "jarvis-backend";
@@ -11,13 +23,13 @@ function getBackendPath() {
     : path.resolve(__dirname, "../../dist", executable);
 }
 
-async function waitForBackend() {
+async function waitForBackend(port) {
   for (let attempt = 0; attempt < 40; attempt += 1) {
     if (backend?.exitCode !== null && backend?.exitCode !== undefined) {
       throw new Error("Le serveur Jarvis s'est arrêté au démarrage.");
     }
     try {
-      const response = await fetch("http://127.0.0.1:5000/api/health");
+      const response = await fetch(`http://127.0.0.1:${port}/api/health`);
       if (response.ok) return;
     } catch {
       await new Promise(resolve => setTimeout(resolve, 500));
@@ -27,11 +39,14 @@ async function waitForBackend() {
 }
 
 async function createWindow() {
+  const port = process.env.JARVIS_LAN === "1"
+    ? Number(process.env.JARVIS_PORT || 5000)
+    : await findAvailablePort();
   const webPath = app.isPackaged
     ? path.join(process.resourcesPath, "web")
     : path.resolve(__dirname, "../dist");
   backend = spawn(getBackendPath(), [], {
-    env: { ...process.env, JARVIS_WEB_DIST: webPath },
+    env: { ...process.env, JARVIS_PORT: String(port), JARVIS_WEB_DIST: webPath },
     stdio: "ignore",
     windowsHide: true,
   });
@@ -50,8 +65,8 @@ async function createWindow() {
   });
 
   try {
-    await waitForBackend();
-    await window.loadURL("http://127.0.0.1:5000");
+    await waitForBackend(port);
+    await window.loadURL(`http://127.0.0.1:${port}`);
   } catch (error) {
     await dialog.showMessageBox(window, {
       type: "error",

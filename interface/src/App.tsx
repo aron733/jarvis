@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import "./App.css";
+import { generateOfflineReply } from "./localModel";
 type Msg = { role: "jarvis" | "toi"; text: string };
+type AiMode = "pc" | "offline";
 type IconName = "assistant" | "plus" | "folder" | "browser" | "plane" | "send" | "settings";
 
 const API_URL_STORAGE_KEY = "jarvis.apiUrl";
 const API_TOKEN_STORAGE_KEY = "jarvis.apiToken";
+const AI_MODE_STORAGE_KEY = "jarvis.aiMode";
 
 function getDefaultApiUrl() {
   if (window.location.port === "5173" || window.location.port === "4173") {
@@ -66,18 +69,20 @@ function Icon({ name }: { name: IconName }) {
 }
 
 export default function App() {
-  const [messages, setMessages] = useState<Msg[]>([{ role: "jarvis", text: "En ligne, Monsieur. Interface modernisée, 100% offline." }]);
+  const [messages, setMessages] = useState<Msg[]>([{ role: "jarvis", text: "À votre service, Monsieur." }]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [online, setOnline] = useState(false);
   const [apiUrl, setApiUrl] = useState(() => getStoredValue(API_URL_STORAGE_KEY, getDefaultApiUrl()));
   const [apiToken, setApiToken] = useState(() => getStoredValue(API_TOKEN_STORAGE_KEY, ""));
+  const [aiMode, setAiMode] = useState<AiMode>(() => getStoredValue(AI_MODE_STORAGE_KEY, getDefaultApiUrl() ? "pc" : "offline") as AiMode);
+  const [modelProgress, setModelProgress] = useState<number | null>(null);
   const [serverDraft, setServerDraft] = useState(apiUrl);
   const [tokenDraft, setTokenDraft] = useState(apiToken);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!apiUrl) return;
+    if (!apiUrl || aiMode !== "pc") return;
     const refreshStatus = async () => {
       try {
         const headers = apiToken ? { Authorization: `Bearer ${apiToken}` } : undefined;
@@ -92,7 +97,7 @@ export default function App() {
     refreshStatus();
     const interval = window.setInterval(refreshStatus, 15000);
     return () => window.clearInterval(interval);
-  }, [apiUrl, apiToken]);
+  }, [apiUrl, apiToken, aiMode]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -105,7 +110,13 @@ export default function App() {
     setMessages(m => [...m, { role: "toi", text: q }]);
     setInput("");
     setLoading(true);
+    setModelProgress(null);
     try {
+      if (aiMode === "offline") {
+        const reply = await generateOfflineReply(q, setModelProgress);
+        setMessages(m => [...m, { role: "jarvis", text: reply }]);
+        return;
+      }
       if (!apiUrl) throw new Error("Configure d'abord l'adresse du serveur Jarvis.");
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (apiToken) headers.Authorization = `Bearer ${apiToken}`;
@@ -117,10 +128,26 @@ export default function App() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       setMessages(m => [...m, { role: "jarvis", text: data.reply }]);
-    } catch {
-      setMessages(m => [...m, { role: "jarvis", text: apiUrl ? "Monsieur, le serveur Jarvis ne répond pas ou la clé d'accès est invalide." : "Monsieur, configure l'adresse du PC dans les paramètres de connexion." }]);
+    } catch (error) {
+      const reply = aiMode === "offline"
+        ? `Le modèle hors ligne n'a pas pu démarrer : ${error instanceof Error ? error.message : "erreur inconnue"}. Vérifie la connexion pour le premier téléchargement et l'espace disponible.`
+        : apiUrl
+          ? "Monsieur, le serveur Jarvis ne répond pas ou la clé d'accès est invalide."
+          : "Monsieur, configure l'adresse du PC dans les paramètres de connexion.";
+      setMessages(m => [...m, { role: "jarvis", text: reply }]);
     } finally {
       setLoading(false);
+      setModelProgress(null);
+    }
+  }
+
+  function choisirMode(mode: AiMode) {
+    setAiMode(mode);
+    setOnline(false);
+    try {
+      localStorage.setItem(AI_MODE_STORAGE_KEY, mode);
+    } catch {
+      setMessages(m => [...m, { role: "jarvis", text: "Impossible de mémoriser le mode choisi sur cet appareil." }]);
     }
   }
 
@@ -162,6 +189,11 @@ export default function App() {
         <div className="logo"><Icon name="assistant" /> JARVIS <span>VOKYVO</span></div>
         <div className="core"><div className="ring"></div><div className="ring2"></div><div className="center">J</div></div>
         <p className="subtitle">Assistant personnel d'Aron<br/>Créateur de Vokyvo</p>
+        <div className="mode-toggle" role="group" aria-label="Mode de réponse">
+          <button type="button" className={aiMode === "pc" ? "selected" : ""} onClick={() => choisirMode("pc")}>PC / Wi-Fi</button>
+          <button type="button" className={aiMode === "offline" ? "selected" : ""} onClick={() => choisirMode("offline")}>Hors ligne</button>
+        </div>
+        {aiMode === "offline" && <p className="mode-hint">Premier usage : téléchargement du modèle (environ 1,2 Go).</p>}
         <div className="side-btns">
           <button onClick={() => setMessages([{ role: "jarvis", text: "Nouvelle discussion prête, Monsieur." }])}><Icon name="plus" /> Nouvelle discussion</button>
           <button onClick={() => lancer("files")}><Icon name="folder" /> Fichiers</button>
@@ -184,13 +216,13 @@ export default function App() {
       <main className="main">
         <header>
           <div><h1>Bonsoir, Monsieur.</h1><p>Que puis-je faire pour Vokyvo ?</p></div>
-          <div className={`status ${online ? "" : "offline"}`}><span className="dot" /> {online ? "EN LIGNE" : "HORS LIGNE"}</div>
+          <div className={`status ${aiMode === "offline" || online ? "" : "offline"}`}><span className="dot" /> {aiMode === "offline" ? "MODE LOCAL" : online ? "PC CONNECTÉ" : "PC HORS LIGNE"}</div>
         </header>
         <div className="chat">
           {messages.map((m,i)=>(
             <div key={i} className={`msg ${m.role}`}><b>{m.role==="jarvis" ? "JARVIS" : "TOI"}</b><p>{m.text}</p></div>
           ))}
-          {loading && <div className="msg jarvis"><p><span className="typing">● ● ●</span> Jarvis réfléchit...</p></div>}
+          {loading && <div className="msg jarvis"><p><span className="typing">● ● ●</span> {aiMode === "offline" ? modelProgress === null ? "Préparation du modèle local..." : `Téléchargement du modèle : ${modelProgress}%` : "Jarvis réfléchit..."}</p></div>}
           <div ref={chatEndRef} />
         </div>
         <form className="input-box" onSubmit={envoyer}>

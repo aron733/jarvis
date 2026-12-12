@@ -53,7 +53,9 @@ Le workflow GitHub Actions `.github/workflows/build-apps.yml` fabrique :
 
 Après un push sur `main`, récupère les trois fichiers dans les artefacts du workflow GitHub Actions. L'installateur Windows et le paquet Debian embarquent le serveur Python ; Ollama et le modèle restent à installer sur l'ordinateur.
 
-L'APK Android est une télécommande : il se connecte au PC qui exécute Jarvis. Dans « Connexion du PC », renseigne l'adresse LAN du PC, par exemple `http://192.168.1.20:5000`, ainsi que sa clé d'accès.
+L'APK propose deux modes : « Hors ligne » télécharge une fois le modèle local Qwen quantifié (environ 1,2 Go), puis répond sans réseau ; « PC / Wi-Fi » se connecte au PC qui exécute Jarvis. Les appareils Android doivent prendre en charge WebGPU pour une bonne vitesse ; l'application utilise le processeur en solution de repli.
+
+Dans « Connexion du PC », renseigne l'adresse LAN du PC, par exemple `http://192.168.1.20:5000`, ainsi que sa clé d'accès.
 
 Pour autoriser une connexion Wi-Fi, démarre le serveur sur le PC avec `JARVIS_LAN=1` et une clé secrète dans `JARVIS_API_TOKEN`. Exemple Linux :
 
