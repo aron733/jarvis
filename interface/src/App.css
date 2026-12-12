@@ -16,6 +16,16 @@
 .side-btns button .icon { color:#7dd3fc; }
 .side-btns button:hover { border-color:#00d4ff; background:rgba(0,212,255,0.1); transform:translateX(2px); }
 .side-btns button:focus-visible, .input-box button:focus-visible { outline:2px solid #67e8f9; outline-offset:3px; }
+.connection-settings { border:1px solid #1e293b; border-radius:12px; background:rgba(255,255,255,0.025); }
+.connection-settings summary { display:flex; align-items:center; gap:10px; padding:11px 12px; color:#cbd5e1; font-size:13px; cursor:pointer; list-style:none; }
+.connection-settings summary::-webkit-details-marker { display:none; }
+.connection-settings summary .icon { width:17px; height:17px; color:#7dd3fc; }
+.connection-settings form { display:flex; flex-direction:column; gap:7px; padding:0 12px 12px; }
+.connection-settings label { margin-top:5px; color:#94a3b8; font-size:11px; }
+.connection-settings input { width:100%; min-width:0; padding:9px 10px; border:1px solid #334155; border-radius:8px; outline:none; background:#0f172a; color:white; font-size:12px; }
+.connection-settings input:focus { border-color:#00d4ff; }
+.connection-settings form button { padding:9px; border:1px solid rgba(0,212,255,.3); border-radius:8px; background:rgba(0,212,255,.12); color:#a5f3fc; cursor:pointer; }
+.connection-settings form button:hover { background:rgba(0,212,255,.2); }
 .version { margin-top:auto; font-size:11px; color:#64748b; text-align:center; }
 .main { flex:1; display:flex; flex-direction:column; }
 .main header { display:flex; justify-content:space-between; align-items:center; padding:22px 28px; border-bottom:1px solid #1e293b; }

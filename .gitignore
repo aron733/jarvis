@@ -8,5 +8,8 @@ venv/
 node_modules/
 dist/
 target/
+build/
+interface/release/
+interface/android/
 model-fr/
 *.wav

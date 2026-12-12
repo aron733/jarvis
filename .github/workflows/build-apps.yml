@@ -1,0 +1,148 @@
+name: Build Jarvis apps
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Debian package
+            runner: ubuntu-24.04
+            target: linux
+          - name: Windows installer
+            runner: windows-latest
+            target: windows
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install server build dependencies
+        run: python -m pip install Flask Flask-Cors requests pyinstaller
+
+      - name: Install web dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: interface
+
+      - name: Build web interface
+        run: pnpm build
+        working-directory: interface
+
+      - name: Package Jarvis backend
+        run: python -m PyInstaller --noconfirm --clean --onefile --name jarvis-backend --distpath dist --workpath build/pyinstaller-work --specpath build/pyinstaller-spec server.py
+
+      - name: Build Debian package
+        if: matrix.target == 'linux'
+        run: pnpm package:linux
+        working-directory: interface
+
+      - name: Build Windows installer
+        if: matrix.target == 'windows'
+        run: pnpm package:windows
+        working-directory: interface
+
+      - name: Upload desktop installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-${{ matrix.target }}
+          path: interface/release/*
+          if-no-files-found: error
+
+  android:
+    name: Build Android APK
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-36 build-tools;36.0.0"
+
+      - name: Install web dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: interface
+
+      - name: Build web interface
+        run: pnpm build
+        working-directory: interface
+
+      - name: Generate Android project
+        run: pnpm exec cap add android
+        working-directory: interface
+
+      - name: Sync Android project
+        run: pnpm exec cap sync android
+        working-directory: interface
+
+      - name: Allow local Wi-Fi server connections
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+
+          manifest = Path("interface/android/app/src/main/AndroidManifest.xml")
+          content = manifest.read_text()
+          updated = content.replace(
+              "<application",
+              '<application android:usesCleartextTraffic="true"',
+              1,
+          )
+          if updated == content:
+              raise SystemExit("Could not configure Android cleartext traffic.")
+          manifest.write_text(updated)
+          PY
+
+      - name: Build debug APK
+        run: ./gradlew assembleDebug
+        working-directory: interface/android
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: jarvis-android-apk
+          path: interface/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error

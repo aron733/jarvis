@@ -2,9 +2,28 @@ import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import "./App.css";
 type Msg = { role: "jarvis" | "toi"; text: string };
-type IconName = "assistant" | "plus" | "folder" | "browser" | "plane" | "send";
+type IconName = "assistant" | "plus" | "folder" | "browser" | "plane" | "send" | "settings";
 
-const API_URL = "http://127.0.0.1:5000";
+const API_URL_STORAGE_KEY = "jarvis.apiUrl";
+const API_TOKEN_STORAGE_KEY = "jarvis.apiToken";
+
+function getDefaultApiUrl() {
+  if (window.location.port === "5173" || window.location.port === "4173") {
+    return "http://127.0.0.1:5000";
+  }
+  if (window.location.hostname === "localhost" && !window.location.port) {
+    return "";
+  }
+  return window.location.origin;
+}
+
+function getStoredValue(key: string, fallback: string) {
+  try {
+    return localStorage.getItem(key) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 function Icon({ name }: { name: IconName }) {
   return (
@@ -27,6 +46,12 @@ function Icon({ name }: { name: IconName }) {
         </>
       )}
       {name === "plus" && <path d="M12 5v14M5 12h14" />}
+      {name === "settings" && (
+        <>
+          <circle cx="12" cy="12" r="3" />
+          <path d="m19.4 15 .1.1a1.7 1.7 0 1 1-2.4 2.4l-.1-.1a1.7 1.7 0 0 0-2.9 1.2v.2a1.7 1.7 0 1 1-3.4 0v-.2a1.7 1.7 0 0 0-2.9-1.2l-.1.1a1.7 1.7 0 1 1-2.4-2.4l.1-.1a1.7 1.7 0 0 0-1.2-2.9H4a1.7 1.7 0 1 1 0-3.4h.2a1.7 1.7 0 0 0 1.2-2.9l-.1-.1a1.7 1.7 0 1 1 2.4-2.4l.1.1a1.7 1.7 0 0 0 2.9-1.2V4a1.7 1.7 0 1 1 3.4 0v.2a1.7 1.7 0 0 0 2.9 1.2l.1-.1a1.7 1.7 0 1 1 2.4 2.4l-.1.1a1.7 1.7 0 0 0 1.2 2.9h.2a1.7 1.7 0 1 1 0 3.4h-.2a1.7 1.7 0 0 0-1.2 2.9Z" />
+        </>
+      )}
       {name === "folder" && <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />}
       {name === "browser" && (
         <>
@@ -45,12 +70,19 @@ export default function App() {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [online, setOnline] = useState(false);
+  const [apiUrl, setApiUrl] = useState(() => getStoredValue(API_URL_STORAGE_KEY, getDefaultApiUrl()));
+  const [apiToken, setApiToken] = useState(() => getStoredValue(API_TOKEN_STORAGE_KEY, ""));
+  const [serverDraft, setServerDraft] = useState(apiUrl);
+  const [tokenDraft, setTokenDraft] = useState(apiToken);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (!apiUrl) return;
     const refreshStatus = async () => {
       try {
-        const response = await fetch(`${API_URL}/api/status`);
+        const headers = apiToken ? { Authorization: `Bearer ${apiToken}` } : undefined;
+        const response = await fetch(`${apiUrl}/api/status`, { headers });
+        if (!response.ok) throw new Error("Status request failed");
         const data = await response.json();
         setOnline(Boolean(data.online));
       } catch {
@@ -60,7 +92,7 @@ export default function App() {
     refreshStatus();
     const interval = window.setInterval(refreshStatus, 15000);
     return () => window.clearInterval(interval);
-  }, []);
+  }, [apiUrl, apiToken]);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -74,16 +106,19 @@ export default function App() {
     setInput("");
     setLoading(true);
     try {
-      const res = await fetch(`${API_URL}/api/chat`, {
+      if (!apiUrl) throw new Error("Configure d'abord l'adresse du serveur Jarvis.");
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (apiToken) headers.Authorization = `Bearer ${apiToken}`;
+      const res = await fetch(`${apiUrl}/api/chat`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({ message: q }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       setMessages(m => [...m, { role: "jarvis", text: data.reply }]);
     } catch {
-      setMessages(m => [...m, { role: "jarvis", text: "Monsieur, le serveur Jarvis ne répond pas." }]);
+      setMessages(m => [...m, { role: "jarvis", text: apiUrl ? "Monsieur, le serveur Jarvis ne répond pas ou la clé d'accès est invalide." : "Monsieur, configure l'adresse du PC dans les paramètres de connexion." }]);
     } finally {
       setLoading(false);
     }
@@ -91,13 +126,33 @@ export default function App() {
 
   async function lancer(action: "files" | "firefox" | "telegram") {
     try {
-      await fetch(`${API_URL}/api/action`, {
+      if (!apiUrl) throw new Error("Adresse du serveur absente.");
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (apiToken) headers.Authorization = `Bearer ${apiToken}`;
+      const response = await fetch(`${apiUrl}/api/action`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({ action }),
       });
+      if (!response.ok) throw new Error("Action refusée.");
     } catch {
-      setMessages(m => [...m, { role: "jarvis", text: "Monsieur, je n'arrive pas à contacter le serveur." }]);
+      setMessages(m => [...m, { role: "jarvis", text: "Monsieur, vérifie l'adresse du PC et la clé d'accès." }]);
+    }
+  }
+
+  function enregistrerConnexion(event: FormEvent) {
+    event.preventDefault();
+    const trimmedUrl = serverDraft.trim().replace(/\/+$/, "");
+    const normalizedUrl = trimmedUrl && /^https?:\/\//i.test(trimmedUrl) ? trimmedUrl : trimmedUrl ? `http://${trimmedUrl}` : "";
+    const trimmedToken = tokenDraft.trim();
+    setApiUrl(normalizedUrl);
+    setApiToken(trimmedToken);
+    setOnline(false);
+    try {
+      localStorage.setItem(API_URL_STORAGE_KEY, normalizedUrl);
+      localStorage.setItem(API_TOKEN_STORAGE_KEY, trimmedToken);
+    } catch {
+      setMessages(m => [...m, { role: "jarvis", text: "Impossible de mémoriser les paramètres sur cet appareil." }]);
     }
   }
 
@@ -113,6 +168,16 @@ export default function App() {
           <button onClick={() => lancer("firefox")}><Icon name="browser" /> Firefox</button>
           <button onClick={() => lancer("telegram")}><Icon name="plane" /> Telegram</button>
         </div>
+        <details className="connection-settings">
+          <summary><Icon name="settings" /> Connexion du PC</summary>
+          <form onSubmit={enregistrerConnexion}>
+            <label htmlFor="jarvis-server">Adresse du serveur</label>
+            <input id="jarvis-server" value={serverDraft} onChange={event => setServerDraft(event.target.value)} placeholder="http://192.168.1.20:5000" />
+            <label htmlFor="jarvis-token">Clé d'accès Wi-Fi</label>
+            <input id="jarvis-token" type="password" autoComplete="new-password" value={tokenDraft} onChange={event => setTokenDraft(event.target.value)} placeholder="Facultative sur ce PC" />
+            <button type="submit">Enregistrer</button>
+          </form>
+        </details>
         <div className="version">v2.1 • Offline • TSX</div>
       </aside>
 

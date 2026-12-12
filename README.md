@@ -7,6 +7,7 @@ Assistant personnel en français, avec un agent en ligne de commande, une interf
 - Python 3
 - Ollama et le modèle `qwen2.5:1.5b`
 - Node.js et pnpm pour l'interface web
+- Android Studio/SDK uniquement pour compiler l'APK localement
 
 ## Installation
 
@@ -41,6 +42,26 @@ python3 interface.py
 ```
 
 `ecoute.py` nécessite également un microphone et `arecord`.
+
+## Applications installables
+
+Le workflow GitHub Actions `.github/workflows/build-apps.yml` fabrique :
+
+- un installateur Windows `.exe` ;
+- un paquet Debian `.deb` ;
+- un APK Android de test (debug).
+
+Après un push sur `main`, récupère les trois fichiers dans les artefacts du workflow GitHub Actions. L'installateur Windows et le paquet Debian embarquent le serveur Python ; Ollama et le modèle restent à installer sur l'ordinateur.
+
+L'APK Android est une télécommande : il se connecte au PC qui exécute Jarvis. Dans « Connexion du PC », renseigne l'adresse LAN du PC, par exemple `http://192.168.1.20:5000`, ainsi que sa clé d'accès.
+
+Pour autoriser une connexion Wi-Fi, démarre le serveur sur le PC avec `JARVIS_LAN=1` et une clé secrète dans `JARVIS_API_TOKEN`. Exemple Linux :
+
+```bash
+JARVIS_LAN=1 JARVIS_API_TOKEN="$(openssl rand -hex 32)" python3 server.py
+```
+
+Le mode Wi-Fi refuse les connexions sans cette clé. Ne partage pas le port 5000 sur Internet ; utilise cette fonction uniquement sur un réseau de confiance.
 
 ## Modèle vocal
 

@@ -1,6 +1,12 @@
-from flask import Flask, request, jsonify
+import hmac
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from flask import Flask, abort, jsonify, request, send_from_directory
 from flask_cors import CORS
-import requests, subprocess
+import requests
 
 app = Flask(__name__)
 CORS(
@@ -12,6 +18,8 @@ CORS(
                 "http://127.0.0.1:5173",
                 "http://localhost:4173",
                 "http://127.0.0.1:4173",
+                "http://localhost",
+                "capacitor://localhost",
             ]
         }
     },
@@ -19,6 +27,7 @@ CORS(
 
 MODEL = "jarvis"
 OLLAMA_URL = "http://localhost:11434"
+WEB_DIST = Path(os.environ["JARVIS_WEB_DIST"]) if os.getenv("JARVIS_WEB_DIST") else None
 
 
 def ollama_status():
@@ -41,6 +50,24 @@ def ask_jarvis(message):
 
 
 def run_action(action):
+    if sys.platform == "win32":
+        if action == "files":
+            os.startfile(os.path.expanduser("~"))
+            return True
+        if action == "telegram":
+            os.startfile("tg://")
+            return True
+        if action == "firefox":
+            candidates = [
+                Path(os.getenv("PROGRAMFILES", "C:/Program Files")) / "Mozilla Firefox/firefox.exe",
+                Path(os.getenv("PROGRAMFILES(X86)", "C:/Program Files (x86)")) / "Mozilla Firefox/firefox.exe",
+            ]
+            firefox = next((path for path in candidates if path.is_file()), None)
+            if firefox:
+                subprocess.Popen([firefox], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                return True
+            return False
+
     commands = {
         "firefox": ["firefox"],
         "telegram": ["telegram-desktop"],
@@ -99,5 +126,36 @@ def health():
     return jsonify({"ok": True})
 
 
+@app.before_request
+def require_lan_token():
+    if not request.path.startswith("/api/") or request.method == "OPTIONS":
+        return None
+
+    token = os.getenv("JARVIS_API_TOKEN")
+    is_local = request.remote_addr in ("127.0.0.1", "::1")
+    if not is_local:
+        if not token:
+            return jsonify({"error": "Accès réseau désactivé."}), 403
+        authorization = request.headers.get("Authorization", "")
+        provided_token = authorization.removeprefix("Bearer ").strip()
+        if not hmac.compare_digest(provided_token, token):
+            return jsonify({"error": "Clé d'accès invalide."}), 401
+    return None
+
+
+@app.route("/", defaults={"asset_path": ""})
+@app.route("/<path:asset_path>")
+def web_app(asset_path):
+    if not WEB_DIST or not WEB_DIST.is_dir():
+        abort(404)
+    requested_file = WEB_DIST / asset_path
+    if asset_path and requested_file.is_file():
+        return send_from_directory(WEB_DIST, asset_path)
+    return send_from_directory(WEB_DIST, "index.html")
+
+
 if __name__ == "__main__":
-    app.run(host="127.0.0.1", port=5000)
+    lan_mode = os.getenv("JARVIS_LAN") == "1"
+    if lan_mode and not os.getenv("JARVIS_API_TOKEN"):
+        raise SystemExit("Définis JARVIS_API_TOKEN avant d'activer l'accès Wi-Fi.")
+    app.run(host="0.0.0.0" if lan_mode else "127.0.0.1", port=5000, use_reloader=False)
