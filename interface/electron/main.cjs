@@ -1,7 +1,7 @@
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const net = require("node:net");
-const { app, BrowserWindow, dialog } = require("electron");
+const { app, BrowserWindow, dialog, session } = require("electron");
 
 let backend;
 
@@ -46,7 +46,12 @@ async function createWindow() {
     ? path.join(process.resourcesPath, "web")
     : path.resolve(__dirname, "../dist");
   backend = spawn(getBackendPath(), [], {
-    env: { ...process.env, JARVIS_PORT: String(port), JARVIS_WEB_DIST: webPath },
+    env: {
+      ...process.env,
+      JARVIS_PORT: String(port),
+      JARVIS_WEB_DIST: webPath,
+      JARVIS_DATA_DIR: app.getPath("userData"),
+    },
     stdio: "ignore",
     windowsHide: true,
   });
@@ -57,6 +62,7 @@ async function createWindow() {
     minWidth: 360,
     minHeight: 560,
     backgroundColor: "#05060f",
+    icon: path.join(__dirname, "assets", process.platform === "win32" ? "jarvis.ico" : "jarvis.png"),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -78,5 +84,15 @@ async function createWindow() {
   }
 }
 
-app.whenReady().then(createWindow);
+app.whenReady().then(() => {
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission, origin) => (
+    permission === "media" && origin.startsWith("http://127.0.0.1:")
+  ));
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    const isLocalApp = webContents.getURL().startsWith("http://127.0.0.1:");
+    const requestsAudio = details?.mediaTypes?.includes("audio") ?? false;
+    callback(isLocalApp && permission === "media" && requestsAudio);
+  });
+  return createWindow();
+});
 app.on("before-quit", () => backend?.kill());

@@ -4,6 +4,7 @@ import "./App.css";
 import { getOfflineModelStatus, generateOfflineReply } from "./localModel";
 import { Capacitor } from "@capacitor/core";
 import { JarvisVoice } from "./voice";
+import { prepareDesktopSpeechModel, speakDesktopReply, transcribeDesktopRecording } from "./desktopVoice";
 import jarvisLogo from "./assets/branding/jarvis-logo.svg";
 import jarvisMascot from "./assets/branding/jarvis-mascot.svg";
 type Msg = { role: "jarvis" | "toi"; text: string };
@@ -70,6 +71,8 @@ function Icon({ name }: { name: IconName }) {
 
 export default function App() {
   const isAndroid = Capacitor.getPlatform() === "android";
+  const isDesktopApp = window.navigator.userAgent.toLowerCase().includes("electron/");
+  const voiceAvailable = isAndroid || isDesktopApp;
   const [messages, setMessages] = useState<Msg[]>([{ role: "jarvis", text: "À votre service, Monsieur." }]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -80,6 +83,7 @@ export default function App() {
   const [modelProgress, setModelProgress] = useState<number | null>(null);
   const [speechProgress, setSpeechProgress] = useState<number | null>(null);
   const [speechModelInstalled, setSpeechModelInstalled] = useState(false);
+  const [speechError, setSpeechError] = useState("");
   const [offlineModelInstalled, setOfflineModelInstalled] = useState(false);
   const [storagePersistent, setStoragePersistent] = useState<boolean | null>(null);
   const [recording, setRecording] = useState(false);
@@ -93,6 +97,10 @@ export default function App() {
   const loadingRef = useRef(false);
   const queuedVoiceRef = useRef<string | null>(null);
   const envoyerTexteRef = useRef<((rawText: string, fromVoice?: boolean) => Promise<void>) | undefined>(undefined);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const desktopStreamRef = useRef<MediaStream | null>(null);
+  const desktopChunksRef = useRef<Blob[]>([]);
+  const recordingTimeoutRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!apiUrl || aiMode !== "pc") return;
@@ -178,6 +186,21 @@ export default function App() {
   }, [isAndroid]);
 
   useEffect(() => {
+    if (!isDesktopApp || !apiUrl) return;
+    let active = true;
+    fetch(`${apiUrl}/api/voice/model`, {
+      headers: apiToken ? { Authorization: `Bearer ${apiToken}` } : undefined,
+    }).then(async response => {
+      const status = await response.json();
+      if (!response.ok) throw new Error(status.error || "État du modèle vocal indisponible.");
+      if (active) setSpeechModelInstalled(Boolean(status.installed));
+    }).catch(() => {
+      if (active) setSpeechModelInstalled(false);
+    });
+    return () => { active = false; };
+  }, [apiUrl, apiToken, isDesktopApp]);
+
+  useEffect(() => {
     try {
       localStorage.setItem("jarvis.speakReplies", String(speakReplies));
     } catch {
@@ -219,9 +242,10 @@ export default function App() {
       }
 
       setMessages(m => [...m, { role: "jarvis", text: reply }]);
-      if (isAndroid && (fromVoice || speakReplies)) {
+      if (voiceAvailable && (fromVoice || speakReplies)) {
         try {
-          await JarvisVoice.speak({ text: reply });
+          if (isAndroid) await JarvisVoice.speak({ text: reply });
+          else await speakDesktopReply(reply);
         } catch (error) {
           setMessages(m => [...m, {
             role: "jarvis",
@@ -255,9 +279,33 @@ export default function App() {
     void envoyerTexte(input);
   }
 
+  async function finaliserDictéeBureau(blob: Blob) {
+    setDictationStarting(true);
+    try {
+      const text = await transcribeDesktopRecording(blob, apiUrl, apiToken);
+      if (!text) {
+        setMessages(m => [...m, { role: "jarvis", text: "Je n'ai pas reconnu de parole dans cet enregistrement." }]);
+        return;
+      }
+      await envoyerTexte(text, true);
+    } catch (error) {
+      setMessages(m => [...m, {
+        role: "jarvis",
+        text: `La transcription locale a échoué : ${error instanceof Error ? error.message : "erreur inconnue"}.`,
+      }]);
+    } finally {
+      setDictationStarting(false);
+      setSpeechProgress(null);
+    }
+  }
+
   async function toggleDictation() {
-    if (!isAndroid) return;
+    if (!voiceAvailable) return;
     if (recording) {
+      if (isDesktopApp) {
+        if (mediaRecorderRef.current?.state === "recording") mediaRecorderRef.current.stop();
+        return;
+      }
       try {
         await JarvisVoice.stopDictation();
         setRecording(false);
@@ -270,13 +318,74 @@ export default function App() {
       return;
     }
     setSpeechProgress(null);
+    setSpeechError("");
     setDictationStarting(true);
-    setRecording(true);
     try {
-      await JarvisVoice.startDictation();
-      setSpeechModelInstalled(true);
+      if (isAndroid) {
+        setRecording(true);
+        await JarvisVoice.startDictation();
+        setSpeechModelInstalled(true);
+      } else {
+        if (!apiUrl) throw new Error("Le serveur local Jarvis n'est pas disponible.");
+        await prepareDesktopSpeechModel(apiUrl, apiToken, (progress, error) => {
+          setSpeechProgress(progress);
+          if (error) setSpeechError(error);
+        });
+        setSpeechModelInstalled(true);
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+        });
+        desktopStreamRef.current = stream;
+        const recorder = new MediaRecorder(stream);
+        desktopChunksRef.current = [];
+        let recordingFailed = false;
+        recorder.ondataavailable = event => {
+          if (event.data.size) desktopChunksRef.current.push(event.data);
+        };
+        recorder.onerror = () => {
+          recordingFailed = true;
+          if (recordingTimeoutRef.current !== null) {
+            window.clearTimeout(recordingTimeoutRef.current);
+            recordingTimeoutRef.current = null;
+          }
+          mediaRecorderRef.current = null;
+          setRecording(false);
+          stream.getTracks().forEach(track => track.stop());
+          desktopStreamRef.current = null;
+          setMessages(m => [...m, { role: "jarvis", text: "L'enregistrement du microphone a échoué." }]);
+        };
+        recorder.onstop = () => {
+          if (recordingTimeoutRef.current !== null) {
+            window.clearTimeout(recordingTimeoutRef.current);
+            recordingTimeoutRef.current = null;
+          }
+          setRecording(false);
+          mediaRecorderRef.current = null;
+          stream.getTracks().forEach(track => track.stop());
+          desktopStreamRef.current = null;
+          if (recordingFailed) {
+            desktopChunksRef.current = [];
+            return;
+          }
+          const audio = new Blob(desktopChunksRef.current, { type: recorder.mimeType || "audio/webm" });
+          desktopChunksRef.current = [];
+          if (audio.size) {
+            void finaliserDictéeBureau(audio);
+          } else {
+            setMessages(m => [...m, { role: "jarvis", text: "L'enregistrement vocal est vide." }]);
+          }
+        };
+        recorder.start(1000);
+        mediaRecorderRef.current = recorder;
+        recordingTimeoutRef.current = window.setTimeout(() => {
+          if (recorder.state === "recording") recorder.stop();
+        }, 90_000);
+        setRecording(true);
+      }
     } catch (error) {
       setRecording(false);
+      desktopStreamRef.current?.getTracks().forEach(track => track.stop());
+      desktopStreamRef.current = null;
       setMessages(m => [...m, {
         role: "jarvis",
         text: `Le microphone n'a pas pu démarrer : ${error instanceof Error ? error.message : "autorisation ou modèle vocal indisponible"}.`,
@@ -363,14 +472,14 @@ export default function App() {
         </div>
         {aiMode === "offline" && <p className="mode-hint">{offlineModelInstalled ? "Modèle local conservé sur cet appareil." : "Premier usage : téléchargement du modèle (environ 1,2 à 1,7 Go)."}</p>}
         {aiMode === "offline" && storagePersistent === false && <p className="mode-hint warning">Le stockage peut être effacé par Android. Garde assez d'espace libre.</p>}
-        {isAndroid && <div className="voice-settings">
+        {voiceAvailable && <div className="voice-settings">
           <button type="button" className={`voice-toggle ${speakReplies ? "selected" : ""}`} onClick={() => setSpeakReplies(value => !value)}>
             <Icon name="speaker" /> Réponses vocales <span>{speakReplies ? "Activées" : "Désactivées"}</span>
           </button>
-          <button type="button" className={`voice-toggle ${wakeWordActive ? "selected" : ""}`} onClick={() => void toggleWakeWord()} disabled={wakeWordStarting}>
+          {isAndroid && <button type="button" className={`voice-toggle ${wakeWordActive ? "selected" : ""}`} onClick={() => void toggleWakeWord()} disabled={wakeWordStarting}>
             <Icon name="mic" /> Hey Jarvis <span>{wakeWordStarting ? "Démarrage…" : wakeWordActive ? "Écoute active" : "Désactivé"}</span>
-          </button>
-          <p className="mode-hint">{speechModelInstalled ? "Modèle vocal conservé sur le téléphone." : "Modèle vocal français : environ 40 Mo, téléchargé une seule fois."} La reconnaissance reste locale ; l'écoute arrière-plan affiche une notification.</p>
+          </button>}
+          <p className="mode-hint">{speechModelInstalled ? `Modèle vocal conservé ${isAndroid ? "sur le téléphone" : "sur cet ordinateur"}.` : "Modèle vocal français : environ 40 Mo, téléchargé une seule fois."} La reconnaissance reste locale.{isAndroid ? " L'écoute arrière-plan affiche une notification." : ""}</p>
         </div>}
         <div className="side-btns">
           <button onClick={() => setMessages([{ role: "jarvis", text: "Nouvelle discussion prête, Monsieur." }])}><Icon name="plus" /> Nouvelle discussion</button>
@@ -388,7 +497,7 @@ export default function App() {
             <button type="submit">Enregistrer</button>
           </form>
         </details>
-        <div className="version">V1.2.0 • Jarvis</div>
+        <div className="version">V1.3.0 • Jarvis</div>
       </aside>
 
       <main className="main">
@@ -402,6 +511,7 @@ export default function App() {
           ))}
           {loading && <div className="msg jarvis"><p><span className="typing">● ● ●</span> {aiMode === "offline" ? modelProgress === null ? "Préparation du modèle local..." : `Téléchargement du modèle : ${modelProgress}%` : "Jarvis réfléchit..."}</p></div>}
           {speechProgress !== null && speechProgress < 100 && <div className="msg jarvis"><p>Installation unique du modèle vocal : {speechProgress}%</p></div>}
+          {speechError && <div className="msg jarvis"><p>Modèle vocal : {speechError}</p></div>}
           <div ref={chatEndRef} />
         </div>
         <form className="input-box" onSubmit={envoyer}>
@@ -412,13 +522,13 @@ export default function App() {
             aria-label="Message à Jarvis"
             disabled={loading}
           />
-          {isAndroid && <button
+          {voiceAvailable && <button
             type="button"
             className={`mic-button ${recording ? "recording" : ""}`}
             onClick={() => void toggleDictation()}
+            disabled={dictationStarting}
             aria-label={recording ? "Arrêter la dictée" : "Dicter un message"}
             title={recording ? "Arrêter la dictée" : "Dicter un message"}
-            disabled={dictationStarting}
           ><Icon name={recording ? "stop" : "mic"} /></button>}
           <button type="submit" disabled={loading || !input.trim()}>
             <span>{loading ? "Envoi..." : "Envoyer"}</span>

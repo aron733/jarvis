@@ -45,7 +45,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install server build dependencies
-        run: python -m pip install Flask Flask-Cors requests pyinstaller
+        run: python -m pip install Flask Flask-Cors requests vosk pyinstaller
 
       - name: Install web dependencies
         run: pnpm install --frozen-lockfile
@@ -56,7 +56,7 @@ jobs:
         working-directory: interface
 
       - name: Package Jarvis backend
-        run: python -m PyInstaller --noconfirm --clean --onefile --name jarvis-backend --distpath dist --workpath build/pyinstaller-work --specpath build/pyinstaller-spec server.py
+        run: python -m PyInstaller --noconfirm --clean --onefile --name jarvis-backend --collect-all vosk --distpath dist --workpath build/pyinstaller-work --specpath build/pyinstaller-spec server.py
 
       - name: Build Debian package
         if: matrix.target == 'linux'

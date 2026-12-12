@@ -1,8 +1,9 @@
 {
   "name": "interface",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.3.0",
   "type": "module",
+  "desktopName": "com.vokyvo.jarvis",
   "description": "Assistant personnel Jarvis Vokyvo",
   "main": "electron/main.cjs",
   "author": {
@@ -46,16 +47,21 @@
       "target": [
         "deb"
       ],
-      "category": "Utility"
+      "category": "Utility",
+      "icon": "electron/assets/jarvis.png",
+      "syncDesktopName": true
     },
     "win": {
       "target": [
         "nsis"
-      ]
+      ],
+      "icon": "electron/assets/jarvis.ico"
     },
     "nsis": {
       "oneClick": false,
-      "perMachine": false
+      "perMachine": false,
+      "installerIcon": "electron/assets/jarvis.ico",
+      "uninstallerIcon": "electron/assets/jarvis.ico"
     }
   },
   "devDependencies": {

@@ -1,14 +1,22 @@
 import hmac
+import io
+import json
 import os
+import shutil
 import subprocess
 import sys
-from pathlib import Path
+import threading
+import urllib.request
+import wave
+import zipfile
+from pathlib import Path, PurePosixPath
 
 from flask import Flask, abort, jsonify, request, send_from_directory
 from flask_cors import CORS
 import requests
 
 app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 12 * 1024 * 1024
 CORS(
     app,
     resources={
@@ -28,6 +36,16 @@ CORS(
 MODEL = "jarvis"
 OLLAMA_URL = "http://localhost:11434"
 WEB_DIST = Path(os.environ["JARVIS_WEB_DIST"]) if os.getenv("JARVIS_WEB_DIST") else None
+SPEECH_MODEL_NAME = "vosk-model-small-fr-0.22"
+SPEECH_MODEL_URL = f"https://alphacephei.com/vosk/models/{SPEECH_MODEL_NAME}.zip"
+SPEECH_DATA_DIR = Path(os.getenv("JARVIS_DATA_DIR", Path.home() / ".jarvis")) / "speech"
+SPEECH_MODEL_DIR = SPEECH_DATA_DIR / SPEECH_MODEL_NAME
+_speech_download_lock = threading.Lock()
+_speech_state_lock = threading.Lock()
+_speech_model_lock = threading.Lock()
+_recognition_lock = threading.Lock()
+_speech_state = {"downloading": False, "progress": 0, "error": ""}
+_vosk_model = None
 
 
 def ollama_status():
@@ -81,6 +99,164 @@ def run_action(action):
         return True
     except FileNotFoundError:
         return False
+
+
+def speech_model_installed():
+    return (SPEECH_MODEL_DIR / "conf" / "model.conf").is_file()
+
+
+def speech_model_status():
+    with _speech_state_lock:
+        state = dict(_speech_state)
+    state["installed"] = speech_model_installed()
+    if state["installed"]:
+        state["progress"] = 100
+    return state
+
+
+def ensure_speech_model():
+    if speech_model_installed():
+        return SPEECH_MODEL_DIR
+
+    with _speech_download_lock:
+        if speech_model_installed():
+            return SPEECH_MODEL_DIR
+
+        SPEECH_DATA_DIR.mkdir(parents=True, exist_ok=True)
+        archive_path = SPEECH_DATA_DIR / f"{SPEECH_MODEL_NAME}.zip.part"
+        extraction_dir = SPEECH_DATA_DIR / f"{SPEECH_MODEL_NAME}.extracting"
+        if extraction_dir.exists():
+            shutil.rmtree(extraction_dir)
+
+        with _speech_state_lock:
+            _speech_state.update(downloading=True, progress=0, error="")
+
+        try:
+            download_request = urllib.request.Request(
+                SPEECH_MODEL_URL,
+                headers={"User-Agent": "Jarvis-Vokyvo/1.3"},
+            )
+            with urllib.request.urlopen(download_request, timeout=30) as response:
+                total_size = int(response.headers.get("Content-Length", "0"))
+                downloaded = 0
+                with archive_path.open("wb") as archive_file:
+                    while chunk := response.read(64 * 1024):
+                        downloaded += len(chunk)
+                        if downloaded > 100 * 1024 * 1024:
+                            raise ValueError("Le modèle vocal dépasse la taille maximale autorisée.")
+                        archive_file.write(chunk)
+                        if total_size:
+                            with _speech_state_lock:
+                                _speech_state["progress"] = min(90, downloaded * 90 // total_size)
+                    archive_file.flush()
+                    os.fsync(archive_file.fileno())
+
+            extraction_dir.mkdir()
+            with zipfile.ZipFile(archive_path) as archive:
+                extracted_size = 0
+                for entry in archive.infolist():
+                    normalized_name = entry.filename.replace("\\", "/")
+                    entry_path = PurePosixPath(normalized_name)
+                    if entry_path.is_absolute() or ".." in entry_path.parts:
+                        raise ValueError("Archive du modèle vocal invalide.")
+                    if entry_path.parts and entry_path.parts[0] != SPEECH_MODEL_NAME:
+                        raise ValueError("Archive du modèle vocal invalide.")
+                    extracted_size += entry.file_size
+                    if extracted_size > 200 * 1024 * 1024:
+                        raise ValueError("Le modèle vocal extrait dépasse la taille maximale autorisée.")
+                    output_path = extraction_dir.joinpath(*entry_path.parts)
+                    if not output_path.resolve().is_relative_to(extraction_dir.resolve()):
+                        raise ValueError("Archive du modèle vocal invalide.")
+                    if entry.is_dir():
+                        output_path.mkdir(parents=True, exist_ok=True)
+                    else:
+                        output_path.parent.mkdir(parents=True, exist_ok=True)
+                        with archive.open(entry) as source, output_path.open("wb") as target:
+                            shutil.copyfileobj(source, target)
+
+            extracted_model = extraction_dir / SPEECH_MODEL_NAME
+            if not (extracted_model / "conf" / "model.conf").is_file():
+                raise ValueError("L'archive téléchargée ne contient pas le modèle Vosk attendu.")
+            if SPEECH_MODEL_DIR.exists():
+                shutil.rmtree(SPEECH_MODEL_DIR)
+            os.replace(extracted_model, SPEECH_MODEL_DIR)
+            with _speech_state_lock:
+                _speech_state.update(progress=100, error="")
+            return SPEECH_MODEL_DIR
+        except Exception as error:
+            with _speech_state_lock:
+                _speech_state["error"] = str(error)
+            raise
+        finally:
+            archive_path.unlink(missing_ok=True)
+            if extraction_dir.exists():
+                shutil.rmtree(extraction_dir)
+            with _speech_state_lock:
+                _speech_state["downloading"] = False
+
+
+def get_vosk_model():
+    global _vosk_model
+    with _speech_model_lock:
+        if _vosk_model is None:
+            from vosk import Model, SetLogLevel
+
+            SetLogLevel(-1)
+            _vosk_model = Model(str(SPEECH_MODEL_DIR))
+        return _vosk_model
+
+
+def transcribe_wav(audio_bytes):
+    with wave.open(io.BytesIO(audio_bytes), "rb") as audio_file:
+        if (
+            audio_file.getnchannels() != 1
+            or audio_file.getsampwidth() != 2
+            or audio_file.getframerate() != 16000
+            or audio_file.getnframes() > 16000 * 90
+        ):
+            raise ValueError("L'audio doit être mono, 16 kHz, 16 bits et durer moins de 90 secondes.")
+        pcm_data = audio_file.readframes(audio_file.getnframes())
+    if not pcm_data:
+        raise ValueError("L'enregistrement vocal est vide.")
+
+    from vosk import KaldiRecognizer
+
+    with _recognition_lock:
+        recognizer = KaldiRecognizer(get_vosk_model(), 16000)
+        recognizer.AcceptWaveform(pcm_data)
+        return json.loads(recognizer.FinalResult()).get("text", "").strip()
+
+
+def is_loopback_request():
+    return request.remote_addr in ("127.0.0.1", "::1")
+
+
+@app.route("/api/voice/model", methods=["GET", "POST"])
+def voice_model():
+    if not is_loopback_request():
+        return jsonify({"error": "La configuration vocale est réservée à l'application locale."}), 403
+    if request.method == "GET":
+        return jsonify(speech_model_status())
+    try:
+        ensure_speech_model()
+    except Exception as error:
+        return jsonify({"error": f"Téléchargement du modèle vocal impossible : {error}"}), 502
+    return jsonify(speech_model_status())
+
+
+@app.route("/api/voice/transcribe", methods=["POST"])
+def voice_transcribe():
+    if not is_loopback_request():
+        return jsonify({"error": "La reconnaissance vocale est réservée à l'application locale."}), 403
+    if not speech_model_installed():
+        return jsonify({"error": "Le modèle vocal français n'est pas encore installé."}), 409
+    try:
+        text = transcribe_wav(request.get_data(cache=False))
+    except (wave.Error, EOFError, ValueError) as error:
+        return jsonify({"error": f"Enregistrement vocal invalide : {error}"}), 400
+    except Exception as error:
+        return jsonify({"error": f"Reconnaissance vocale impossible : {error}"}), 500
+    return jsonify({"text": text})
 
 
 @app.route("/api/chat", methods=["POST"])
