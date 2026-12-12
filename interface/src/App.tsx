@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import "./App.css";
-import { generateOfflineReply } from "./localModel";
+import { getOfflineModelStatus, generateOfflineReply } from "./localModel";
+import { Capacitor } from "@capacitor/core";
+import { JarvisVoice } from "./voice";
+import jarvisLogo from "./assets/branding/jarvis-logo.svg";
+import jarvisMascot from "./assets/branding/jarvis-mascot.svg";
 type Msg = { role: "jarvis" | "toi"; text: string };
 type AiMode = "pc" | "offline";
-type IconName = "assistant" | "plus" | "folder" | "browser" | "plane" | "send" | "settings";
+type IconName = "plus" | "folder" | "browser" | "plane" | "send" | "settings" | "mic" | "stop" | "speaker";
 
 const API_URL_STORAGE_KEY = "jarvis.apiUrl";
 const API_TOKEN_STORAGE_KEY = "jarvis.apiToken";
@@ -41,13 +45,6 @@ function Icon({ name }: { name: IconName }) {
       aria-hidden="true"
       focusable="false"
     >
-      {name === "assistant" && (
-        <>
-          <path d="M12 3v2" />
-          <path d="M8 5h8a4 4 0 0 1 4 4v7a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V9a4 4 0 0 1 4-4Z" />
-          <path d="M8.5 11h.01M15.5 11h.01M9 15h6" />
-        </>
-      )}
       {name === "plus" && <path d="M12 5v14M5 12h14" />}
       {name === "settings" && (
         <>
@@ -64,11 +61,15 @@ function Icon({ name }: { name: IconName }) {
       )}
       {name === "plane" && <path d="m21 3-7.2 18-3.7-7.1L3 10.2 21 3Zm0 0L10.1 13.9" />}
       {name === "send" && <path d="M5 12h13M12 5l7 7-7 7" />}
+      {name === "mic" && <><rect x="9" y="3" width="6" height="12" rx="3" /><path d="M5 11a7 7 0 0 0 14 0M12 18v3m-4 0h8" /></>}
+      {name === "stop" && <><rect x="6" y="6" width="12" height="12" rx="2" /><path d="M9 9h6v6H9z" /></>}
+      {name === "speaker" && <><path d="M4 10v4h4l5 4V6l-5 4H4Z" /><path d="M17 9a5 5 0 0 1 0 6m2-9a9 9 0 0 1 0 12" /></>}
     </svg>
   );
 }
 
 export default function App() {
+  const isAndroid = Capacitor.getPlatform() === "android";
   const [messages, setMessages] = useState<Msg[]>([{ role: "jarvis", text: "À votre service, Monsieur." }]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -77,9 +78,21 @@ export default function App() {
   const [apiToken, setApiToken] = useState(() => getStoredValue(API_TOKEN_STORAGE_KEY, ""));
   const [aiMode, setAiMode] = useState<AiMode>(() => getStoredValue(AI_MODE_STORAGE_KEY, getDefaultApiUrl() ? "pc" : "offline") as AiMode);
   const [modelProgress, setModelProgress] = useState<number | null>(null);
+  const [speechProgress, setSpeechProgress] = useState<number | null>(null);
+  const [speechModelInstalled, setSpeechModelInstalled] = useState(false);
+  const [offlineModelInstalled, setOfflineModelInstalled] = useState(false);
+  const [storagePersistent, setStoragePersistent] = useState<boolean | null>(null);
+  const [recording, setRecording] = useState(false);
+  const [dictationStarting, setDictationStarting] = useState(false);
+  const [wakeWordActive, setWakeWordActive] = useState(false);
+  const [wakeWordStarting, setWakeWordStarting] = useState(false);
+  const [speakReplies, setSpeakReplies] = useState(() => getStoredValue("jarvis.speakReplies", "true") === "true");
   const [serverDraft, setServerDraft] = useState(apiUrl);
   const [tokenDraft, setTokenDraft] = useState(apiToken);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const loadingRef = useRef(false);
+  const queuedVoiceRef = useRef<string | null>(null);
+  const envoyerTexteRef = useRef<((rawText: string, fromVoice?: boolean) => Promise<void>) | undefined>(undefined);
 
   useEffect(() => {
     if (!apiUrl || aiMode !== "pc") return;
@@ -103,41 +116,196 @@ export default function App() {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
 
-  async function envoyer(event?: FormEvent) {
-    event?.preventDefault();
-    const q = input.trim();
-    if (!q || loading) return;
+  useEffect(() => {
+    if (aiMode !== "offline") return;
+    let active = true;
+    getOfflineModelStatus().then(status => {
+      if (!active) return;
+      setOfflineModelInstalled(status.installed);
+      setStoragePersistent(status.storagePersistent);
+    }).catch(() => {
+      if (active) setOfflineModelInstalled(false);
+    });
+    return () => { active = false; };
+  }, [aiMode]);
+
+  useEffect(() => {
+    if (!isAndroid) return;
+    let active = true;
+    const listeners: Array<{ remove: () => Promise<void> }> = [];
+    async function setupVoice() {
+      try {
+        const [transcriptionListener, errorListener, progressListener] = await Promise.all([
+          JarvisVoice.addListener("transcription", event => {
+            if (event.isFinal) {
+              setRecording(false);
+              const envoyer = envoyerTexteRef.current;
+              if (envoyer) void envoyer(event.text, true);
+            }
+          }),
+          JarvisVoice.addListener("voiceError", event => {
+            setRecording(false);
+            setMessages(current => [...current, { role: "jarvis", text: event.message }]);
+          }),
+          JarvisVoice.addListener("speechModelProgress", event => setSpeechProgress(event.progress)),
+        ]);
+        if (!active) {
+          await Promise.all([transcriptionListener.remove(), errorListener.remove(), progressListener.remove()]);
+          return;
+        }
+        listeners.push(transcriptionListener, errorListener, progressListener);
+        const status = await JarvisVoice.getSpeechModelStatus();
+        if (!active) return;
+        setSpeechModelInstalled(status.installed);
+        setWakeWordActive(status.wakeWordActive);
+        const pending = await JarvisVoice.getPendingVoiceCommand();
+        const envoyer = envoyerTexteRef.current;
+        if (pending.text && active && envoyer) void envoyer(pending.text, true);
+      } catch (error) {
+        if (active) {
+          setMessages(current => [...current, {
+            role: "jarvis",
+            text: `Les fonctions vocales n'ont pas pu démarrer : ${error instanceof Error ? error.message : "erreur inconnue"}.`,
+          }]);
+        }
+      }
+    }
+    void setupVoice();
+    return () => {
+      active = false;
+      void Promise.all(listeners.map(listener => listener.remove()));
+    };
+  }, [isAndroid]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("jarvis.speakReplies", String(speakReplies));
+    } catch {
+      setMessages(current => [...current, { role: "jarvis", text: "Impossible de mémoriser le réglage de réponse vocale." }]);
+    }
+  }, [speakReplies]);
+
+  async function envoyerTexte(rawText: string, fromVoice = false) {
+    const q = rawText.trim();
+    if (!q) return;
+    if (loadingRef.current) {
+      if (fromVoice) queuedVoiceRef.current = q;
+      return;
+    }
+    loadingRef.current = true;
+    setLoading(true);
     setMessages(m => [...m, { role: "toi", text: q }]);
     setInput("");
-    setLoading(true);
     setModelProgress(null);
     try {
+      let reply: string;
       if (aiMode === "offline") {
-        const reply = await generateOfflineReply(q, setModelProgress);
-        setMessages(m => [...m, { role: "jarvis", text: reply }]);
-        return;
+        reply = await generateOfflineReply(q, progress => {
+          setModelProgress(progress);
+          if (progress === 100) setOfflineModelInstalled(true);
+        });
+      } else {
+        if (!apiUrl) throw new Error("Configure d'abord l'adresse du serveur Jarvis.");
+        const headers: Record<string, string> = { "Content-Type": "application/json" };
+        if (apiToken) headers.Authorization = `Bearer ${apiToken}`;
+        const res = await fetch(`${apiUrl}/api/chat`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ message: q }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error);
+        reply = data.reply;
       }
-      if (!apiUrl) throw new Error("Configure d'abord l'adresse du serveur Jarvis.");
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (apiToken) headers.Authorization = `Bearer ${apiToken}`;
-      const res = await fetch(`${apiUrl}/api/chat`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({ message: q }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
-      setMessages(m => [...m, { role: "jarvis", text: data.reply }]);
+
+      setMessages(m => [...m, { role: "jarvis", text: reply }]);
+      if (isAndroid && (fromVoice || speakReplies)) {
+        try {
+          await JarvisVoice.speak({ text: reply });
+        } catch (error) {
+          setMessages(m => [...m, {
+            role: "jarvis",
+            text: `La réponse est affichée, mais la lecture vocale a échoué : ${error instanceof Error ? error.message : "voix française indisponible"}.`,
+          }]);
+        }
+      }
     } catch (error) {
       const reply = aiMode === "offline"
         ? `Le modèle hors ligne n'a pas pu démarrer : ${error instanceof Error ? error.message : "erreur inconnue"}. Vérifie la connexion pour le premier téléchargement et l'espace disponible.`
-        : apiUrl
-          ? "Monsieur, le serveur Jarvis ne répond pas ou la clé d'accès est invalide."
-          : "Monsieur, configure l'adresse du PC dans les paramètres de connexion.";
+        : error instanceof Error && error.message !== "Failed to fetch"
+          ? error.message
+          : apiUrl
+            ? "Monsieur, le serveur Jarvis ne répond pas ou la clé d'accès est invalide."
+            : "Monsieur, configure l'adresse du PC dans les paramètres de connexion.";
       setMessages(m => [...m, { role: "jarvis", text: reply }]);
     } finally {
+      loadingRef.current = false;
       setLoading(false);
       setModelProgress(null);
+      const queuedVoice = queuedVoiceRef.current;
+      queuedVoiceRef.current = null;
+      if (queuedVoice) window.setTimeout(() => void envoyerTexte(queuedVoice, true), 0);
+    }
+  }
+
+  envoyerTexteRef.current = envoyerTexte;
+
+  function envoyer(event?: FormEvent) {
+    event?.preventDefault();
+    void envoyerTexte(input);
+  }
+
+  async function toggleDictation() {
+    if (!isAndroid) return;
+    if (recording) {
+      try {
+        await JarvisVoice.stopDictation();
+        setRecording(false);
+      } catch (error) {
+        setMessages(m => [...m, {
+          role: "jarvis",
+          text: `La dictée n'a pas pu s'arrêter : ${error instanceof Error ? error.message : "erreur inconnue"}.`,
+        }]);
+      }
+      return;
+    }
+    setSpeechProgress(null);
+    setDictationStarting(true);
+    setRecording(true);
+    try {
+      await JarvisVoice.startDictation();
+      setSpeechModelInstalled(true);
+    } catch (error) {
+      setRecording(false);
+      setMessages(m => [...m, {
+        role: "jarvis",
+        text: `Le microphone n'a pas pu démarrer : ${error instanceof Error ? error.message : "autorisation ou modèle vocal indisponible"}.`,
+      }]);
+    } finally {
+      setDictationStarting(false);
+    }
+  }
+
+  async function toggleWakeWord() {
+    if (!isAndroid) return;
+    setSpeechProgress(null);
+    setWakeWordStarting(true);
+    try {
+      if (wakeWordActive) {
+        await JarvisVoice.stopWakeWord();
+        setWakeWordActive(false);
+      } else {
+        await JarvisVoice.startWakeWord();
+        setWakeWordActive(true);
+        setSpeechModelInstalled(true);
+      }
+    } catch (error) {
+      setMessages(m => [...m, {
+        role: "jarvis",
+        text: `L'écoute « Hey Jarvis » n'a pas pu démarrer : ${error instanceof Error ? error.message : "autorisation ou modèle vocal indisponible"}.`,
+      }]);
+    } finally {
+      setWakeWordStarting(false);
     }
   }
 
@@ -186,14 +354,24 @@ export default function App() {
   return (
     <div className="layout">
       <aside className="sidebar">
-        <div className="logo"><Icon name="assistant" /> JARVIS <span>VOKYVO</span></div>
-        <div className="core"><div className="ring"></div><div className="ring2"></div><div className="center">J</div></div>
+        <div className="logo"><img src={jarvisLogo} alt="Jarvis Vokyvo" /></div>
+        <div className="core"><div className="ring"></div><div className="ring2"></div><img className="mascot" src={jarvisMascot} alt="" /></div>
         <p className="subtitle">Assistant personnel d'Aron<br/>Créateur de Vokyvo</p>
         <div className="mode-toggle" role="group" aria-label="Mode de réponse">
           <button type="button" className={aiMode === "pc" ? "selected" : ""} onClick={() => choisirMode("pc")}>PC / Wi-Fi</button>
           <button type="button" className={aiMode === "offline" ? "selected" : ""} onClick={() => choisirMode("offline")}>Hors ligne</button>
         </div>
-        {aiMode === "offline" && <p className="mode-hint">Premier usage : téléchargement du modèle (environ 1,2 Go).</p>}
+        {aiMode === "offline" && <p className="mode-hint">{offlineModelInstalled ? "Modèle local conservé sur cet appareil." : "Premier usage : téléchargement du modèle (environ 1,2 à 1,7 Go)."}</p>}
+        {aiMode === "offline" && storagePersistent === false && <p className="mode-hint warning">Le stockage peut être effacé par Android. Garde assez d'espace libre.</p>}
+        {isAndroid && <div className="voice-settings">
+          <button type="button" className={`voice-toggle ${speakReplies ? "selected" : ""}`} onClick={() => setSpeakReplies(value => !value)}>
+            <Icon name="speaker" /> Réponses vocales <span>{speakReplies ? "Activées" : "Désactivées"}</span>
+          </button>
+          <button type="button" className={`voice-toggle ${wakeWordActive ? "selected" : ""}`} onClick={() => void toggleWakeWord()} disabled={wakeWordStarting}>
+            <Icon name="mic" /> Hey Jarvis <span>{wakeWordStarting ? "Démarrage…" : wakeWordActive ? "Écoute active" : "Désactivé"}</span>
+          </button>
+          <p className="mode-hint">{speechModelInstalled ? "Modèle vocal conservé sur le téléphone." : "Modèle vocal français : environ 40 Mo, téléchargé une seule fois."} La reconnaissance reste locale ; l'écoute arrière-plan affiche une notification.</p>
+        </div>}
         <div className="side-btns">
           <button onClick={() => setMessages([{ role: "jarvis", text: "Nouvelle discussion prête, Monsieur." }])}><Icon name="plus" /> Nouvelle discussion</button>
           <button onClick={() => lancer("files")}><Icon name="folder" /> Fichiers</button>
@@ -210,7 +388,7 @@ export default function App() {
             <button type="submit">Enregistrer</button>
           </form>
         </details>
-        <div className="version">v2.1 • Offline • TSX</div>
+        <div className="version">V1.2.0 • Jarvis</div>
       </aside>
 
       <main className="main">
@@ -223,6 +401,7 @@ export default function App() {
             <div key={i} className={`msg ${m.role}`}><b>{m.role==="jarvis" ? "JARVIS" : "TOI"}</b><p>{m.text}</p></div>
           ))}
           {loading && <div className="msg jarvis"><p><span className="typing">● ● ●</span> {aiMode === "offline" ? modelProgress === null ? "Préparation du modèle local..." : `Téléchargement du modèle : ${modelProgress}%` : "Jarvis réfléchit..."}</p></div>}
+          {speechProgress !== null && speechProgress < 100 && <div className="msg jarvis"><p>Installation unique du modèle vocal : {speechProgress}%</p></div>}
           <div ref={chatEndRef} />
         </div>
         <form className="input-box" onSubmit={envoyer}>
@@ -233,6 +412,14 @@ export default function App() {
             aria-label="Message à Jarvis"
             disabled={loading}
           />
+          {isAndroid && <button
+            type="button"
+            className={`mic-button ${recording ? "recording" : ""}`}
+            onClick={() => void toggleDictation()}
+            aria-label={recording ? "Arrêter la dictée" : "Dicter un message"}
+            title={recording ? "Arrêter la dictée" : "Dicter un message"}
+            disabled={dictationStarting}
+          ><Icon name={recording ? "stop" : "mic"} /></button>}
           <button type="submit" disabled={loading || !input.trim()}>
             <span>{loading ? "Envoi..." : "Envoyer"}</span>
             <Icon name="send" />

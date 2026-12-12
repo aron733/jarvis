@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 1920" fill="none">
+  <defs>
+    <linearGradient id="background" x1="114" y1="52" x2="1010" y2="1870" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0D172C"/>
+      <stop offset=".52" stop-color="#080D1C"/>
+      <stop offset="1" stop-color="#050711"/>
+    </linearGradient>
+    <radialGradient id="aura" cx="0" cy="0" r="1" gradientTransform="matrix(0 560 -560 0 540 784)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#164E63" stop-opacity=".38"/>
+      <stop offset=".6" stop-color="#172554" stop-opacity=".13"/>
+      <stop offset="1" stop-color="#080D1C" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="title" x1="287" y1="1123" x2="785" y2="1184" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#CFFAFE"/>
+      <stop offset=".5" stop-color="#22D3EE"/>
+      <stop offset="1" stop-color="#A78BFA"/>
+    </linearGradient>
+  </defs>
+  <rect width="1080" height="1920" fill="url(#background)"/>
+  <rect width="1080" height="1920" fill="url(#aura)"/>
+  <circle cx="540" cy="803" r="413" stroke="#1E3353" stroke-width="2"/>
+  <circle cx="540" cy="803" r="377" stroke="#213251" stroke-width="2" stroke-dasharray="3 19"/>
+  <circle cx="540" cy="803" r="319" stroke="#22D3EE" stroke-opacity=".16" stroke-width="2"/>
+  <path d="M540 386a417 417 0 0 1 280 108" stroke="#22D3EE" stroke-linecap="round" stroke-width="5" opacity=".6"/>
+  <path d="M250 1044a417 417 0 0 1-91-245" stroke="#8B5CF6" stroke-linecap="round" stroke-width="5" opacity=".55"/>
+  <g transform="translate(260 507) scale(1.09)">
+    <rect x="99" y="204" width="56" height="117" rx="25" fill="#8B5CF6"/>
+    <rect x="405" y="204" width="56" height="117" rx="25" fill="#8B5CF6"/>
+    <path d="M216 104V68m-17 1h34" stroke="#67E8F9" stroke-linecap="round" stroke-width="9"/>
+    <circle cx="216" cy="62" r="12" fill="#22D3EE"/>
+    <rect x="145" y="104" width="270" height="256" rx="86" fill="#172944" stroke="#5B7FA5" stroke-width="5"/>
+    <path d="M177 184c0-26 21-47 47-47h112c26 0 47 21 47 47v88c0 26-21 47-47 47H224c-26 0-47-21-47-47v-88Z" fill="#081426" stroke="#2B4D70" stroke-width="4"/>
+    <rect x="209" y="202" width="36" height="61" rx="18" fill="#67E8F9"/>
+    <rect x="315" y="202" width="36" height="61" rx="18" fill="#67E8F9"/>
+    <path d="M244 288c11 10 23 15 36 15s25-5 36-15" stroke="#C4B5FD" stroke-linecap="round" stroke-width="9"/>
+    <path d="M254 360v24" stroke="#22D3EE" stroke-linecap="round" stroke-width="8"/>
+    <rect x="162" y="380" width="236" height="151" rx="66" fill="#15243D" stroke="#45678E" stroke-width="5"/>
+    <circle cx="280" cy="447" r="39" fill="#0A1325" stroke="#22D3EE" stroke-width="4"/>
+    <path d="m280 422 19 11v22l-19 11-19-11v-22l19-11Z" fill="#22D3EE"/>
+  </g>
+  <text x="540" y="1330" fill="url(#title)" font-family="Inter,Arial,sans-serif" font-size="94" font-weight="800" letter-spacing="17" text-anchor="middle">JARVIS</text>
+  <path d="M335 1372h410" stroke="#22D3EE" stroke-width="3" opacity=".65"/>
+  <text x="540" y="1441" fill="#A5F3FC" font-family="Inter,Arial,sans-serif" font-size="30" font-weight="700" letter-spacing="14" text-anchor="middle">VOKYVO</text>
+  <text x="540" y="1513" fill="#94A3B8" font-family="Inter,Arial,sans-serif" font-size="25" letter-spacing="2" text-anchor="middle">Votre assistant personnel</text>
+  <rect x="452" y="1745" width="176" height="5" rx="2.5" fill="#1E293B"/>
+  <rect x="452" y="1745" width="68" height="5" rx="2.5" fill="#22D3EE"/>
+</svg>

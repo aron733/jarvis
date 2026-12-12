@@ -1,14 +1,13 @@
 * { margin:0; padding:0; box-sizing:border-box; font-family: Inter, Arial, sans-serif; }
 .layout { display:flex; height:100dvh; background:#05060f; color:white; }
 .sidebar { width:280px; background:linear-gradient(180deg,#0a0f1e,#0d0a1f); border-right:1px solid #1e293b; padding:22px; display:flex; flex-direction:column; gap:18px; }
-.logo { display:flex; align-items:center; gap:9px; font-size:18px; font-weight:900; letter-spacing:1px; }
-.logo span { color:#00d4ff; }
+.logo { display:flex; align-items:center; width:100%; }
 .icon { width:20px; height:20px; flex:none; }
-.logo .icon { width:25px; height:25px; color:#00d4ff; }
+.logo img { display:block; width:100%; max-height:58px; object-fit:contain; }
 .core { width:110px; height:110px; margin:10px auto; position:relative; display:flex; align-items:center; justify-content:center; }
 .ring { position:absolute; inset:0; border:2px solid #00d4ff; border-radius:50%; border-top-color:transparent; animation:spin 3s linear infinite; }
 .ring2 { position:absolute; inset:14px; border:1px dashed #7c3aed; border-radius:50%; animation:spin 6s linear infinite reverse; }
-.center { width:54px; height:54px; background:#00d4ff; color:black; font-weight:900; font-size:24px; border-radius:50%; display:flex; align-items:center; justify-content:center; box-shadow:0 0 30px #00d4ff; }
+.mascot { position:relative; z-index:1; width:94px; height:104px; object-fit:contain; filter:drop-shadow(0 0 14px rgba(34,211,238,.22)); }
 @keyframes spin { to { transform:rotate(360deg); } }
 .subtitle { text-align:center; color:#94a3b8; font-size:13px; line-height:1.5; }
 .side-btns { display:flex; flex-direction:column; gap:8px; margin-top:10px; }
@@ -27,6 +26,15 @@
 .connection-settings form button { padding:9px; border:1px solid rgba(0,212,255,.3); border-radius:8px; background:rgba(0,212,255,.12); color:#a5f3fc; cursor:pointer; }
 .connection-settings form button:hover { background:rgba(0,212,255,.2); }
 .version { margin-top:auto; font-size:11px; color:#64748b; text-align:center; }
+.mode-hint { color:#94a3b8; font-size:11px; line-height:1.45; }
+.mode-hint.warning { color:#fbbf24; }
+.voice-settings { display:flex; flex-direction:column; gap:7px; }
+.voice-toggle { width:100%; display:flex; align-items:center; gap:9px; padding:10px; border:1px solid #1e293b; border-radius:10px; background:rgba(255,255,255,.035); color:#cbd5e1; text-align:left; font-size:12px; cursor:pointer; }
+.voice-toggle .icon { width:17px; height:17px; color:#7dd3fc; }
+.voice-toggle span { margin-left:auto; color:#94a3b8; font-size:10px; }
+.voice-toggle.selected { border-color:rgba(0,212,255,.45); background:rgba(0,212,255,.08); }
+.voice-toggle.selected span { color:#67e8f9; }
+.voice-toggle:disabled { cursor:wait; opacity:.65; }
 .main { flex:1; display:flex; flex-direction:column; }
 .main header { display:flex; justify-content:space-between; align-items:center; padding:22px 28px; border-bottom:1px solid #1e293b; }
 .main header h1 { font-size:22px; }
@@ -50,6 +58,10 @@
 .input-box button:hover:not(:disabled) { filter:brightness(1.08); transform:translateY(-1px); box-shadow:0 8px 24px rgba(0,212,255,.24); }
 .input-box button:active:not(:disabled) { transform:translateY(0); }
 .input-box button:disabled { opacity:.45; cursor:not-allowed; box-shadow:none; }
+.input-box .mic-button { min-width:50px; width:50px; padding:0; border:1px solid #334155; border-radius:15px; background:#0f172a; color:#a5f3fc; cursor:pointer; box-shadow:none; }
+.input-box .mic-button:hover { border-color:#00d4ff; background:rgba(0,212,255,.1); transform:none; }
+.input-box .mic-button.recording { color:#fecaca; border-color:#ef4444; background:rgba(239,68,68,.12); }
+.input-box .mic-button:disabled { cursor:not-allowed; opacity:.5; }
 
 @media (max-width: 720px) {
   .layout { flex-direction:column; }
@@ -58,6 +70,8 @@
   .logo { justify-content:center; }
   .side-btns { display:grid; grid-template-columns:repeat(2, 1fr); margin:0; }
   .side-btns button { text-align:center; }
+  .voice-settings { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); }
+  .voice-settings .mode-hint { grid-column:1 / -1; }
   .main { min-height:0; }
   .main header { padding:14px 16px; }
   .main header h1 { font-size:18px; }

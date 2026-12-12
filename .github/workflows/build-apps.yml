@@ -119,22 +119,8 @@ jobs:
         run: pnpm exec cap sync android
         working-directory: interface
 
-      - name: Allow local Wi-Fi server connections
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-
-          manifest = Path("interface/android/app/src/main/AndroidManifest.xml")
-          content = manifest.read_text()
-          updated = content.replace(
-              "<application",
-              '<application android:usesCleartextTraffic="true"',
-              1,
-          )
-          if updated == content:
-              raise SystemExit("Could not configure Android cleartext traffic.")
-          manifest.write_text(updated)
-          PY
+      - name: Configure offline voice plugin
+        run: python scripts/configure_android.py
 
       - name: Build debug APK
         run: ./gradlew assembleDebug

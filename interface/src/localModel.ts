@@ -3,14 +3,35 @@ import type { ProgressInfo, TextGenerationPipeline } from "@huggingface/transfor
 const MODEL_ID = "onnx-community/Qwen2.5-1.5B-Instruct";
 let generatorPromise: Promise<TextGenerationPipeline> | undefined;
 
+function getDeviceConfig() {
+  const gpu = Reflect.get(navigator, "gpu") as { requestAdapter?: () => Promise<unknown> } | undefined;
+  return gpu?.requestAdapter
+    ? gpu.requestAdapter()
+      .then(adapter => adapter ? { device: "webgpu" as const, dtype: "q4f16" as const } : { device: "wasm" as const, dtype: "q4" as const })
+      .catch(() => ({ device: "wasm" as const, dtype: "q4" as const }))
+    : Promise.resolve({ device: "wasm" as const, dtype: "q4" as const });
+}
+
+export async function getOfflineModelStatus() {
+  const storagePersistent = navigator.storage?.persisted
+    ? await navigator.storage.persisted()
+    : false;
+  const { device, dtype } = await getDeviceConfig();
+  const { ModelRegistry } = await import("@huggingface/transformers");
+  const installed = await ModelRegistry.is_pipeline_cached("text-generation", MODEL_ID, { dtype, device });
+  return { installed, storagePersistent };
+}
+
 export async function generateOfflineReply(question: string, onProgress: (progress: number) => void) {
   if (!generatorPromise) {
     generatorPromise = (async () => {
       const { env, pipeline } = await import("@huggingface/transformers");
       env.useBrowserCache = true;
+      if (navigator.storage?.persist) await navigator.storage.persist().catch(() => false);
+      const { device, dtype } = await getDeviceConfig();
       return pipeline("text-generation", MODEL_ID, {
-        device: "gpu" in navigator ? "webgpu" : "wasm",
-        dtype: "q4f16",
+        device,
+        dtype,
         progress_callback: (progress: ProgressInfo) => {
           if (progress.status === "progress_total") onProgress(Math.round(progress.progress));
         },

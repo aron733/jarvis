@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 190" fill="none">
+  <defs>
+    <linearGradient id="cyan" x1="36" y1="17" x2="150" y2="154" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#A5F3FC"/>
+      <stop offset=".55" stop-color="#22D3EE"/>
+      <stop offset="1" stop-color="#8B5CF6"/>
+    </linearGradient>
+  </defs>
+  <circle cx="94" cy="95" r="81" fill="#0B1223" stroke="#203655" stroke-width="4"/>
+  <circle cx="94" cy="95" r="67" stroke="#22D3EE" stroke-width="2" stroke-dasharray="3 9" opacity=".65"/>
+  <path d="M94 28v17m-12 0h24" stroke="#67E8F9" stroke-linecap="round" stroke-width="6"/>
+  <circle cx="94" cy="25" r="6" fill="#22D3EE"/>
+  <rect x="38" y="68" width="17" height="49" rx="8" fill="#8B5CF6"/>
+  <rect x="133" y="68" width="17" height="49" rx="8" fill="#8B5CF6"/>
+  <rect x="52" y="53" width="84" height="84" rx="29" fill="#162844" stroke="#4B6E91" stroke-width="3"/>
+  <rect x="63" y="70" width="62" height="45" rx="17" fill="#071325"/>
+  <rect x="74" y="81" width="10" height="18" rx="5" fill="#67E8F9"/>
+  <rect x="104" y="81" width="10" height="18" rx="5" fill="#67E8F9"/>
+  <path d="M83 108c3 3 7 5 11 5s8-2 11-5" stroke="#A78BFA" stroke-linecap="round" stroke-width="3"/>
+  <text x="202" y="106" fill="#F1F5F9" font-family="Inter,Arial,sans-serif" font-size="68" font-weight="800" letter-spacing="7">JARVIS</text>
+  <path d="M206 126h362" stroke="url(#cyan)" stroke-width="3" opacity=".8"/>
+  <text x="208" y="161" fill="#67E8F9" font-family="Inter,Arial,sans-serif" font-size="22" font-weight="700" letter-spacing="9">VOKYVO</text>
+  <text x="382" y="161" fill="#94A3B8" font-family="Inter,Arial,sans-serif" font-size="16" letter-spacing="1.5">ASSISTANT PERSONNEL</text>
+</svg>

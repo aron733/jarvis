@@ -53,7 +53,9 @@ Le workflow GitHub Actions `.github/workflows/build-apps.yml` fabrique :
 
 Après un push sur `main`, récupère les trois fichiers dans les artefacts du workflow GitHub Actions. L'installateur Windows et le paquet Debian embarquent le serveur Python ; Ollama et le modèle restent à installer sur l'ordinateur.
 
-L'APK propose deux modes : « Hors ligne » télécharge une fois le modèle local Qwen quantifié (environ 1,2 Go), puis répond sans réseau ; « PC / Wi-Fi » se connecte au PC qui exécute Jarvis. Les appareils Android doivent prendre en charge WebGPU pour une bonne vitesse ; l'application utilise le processeur en solution de repli.
+L'APK propose deux modes : « Hors ligne » télécharge une fois le modèle local Qwen quantifié (environ 1,2 à 1,7 Go selon l'appareil), puis répond sans réseau ; « PC / Wi-Fi » se connecte au PC qui exécute Jarvis. Le modèle est conservé dans le stockage local de l'application ; Android doit prendre en charge WebGPU pour une bonne vitesse, avec le processeur en solution de repli.
+
+Sur Android, le bouton microphone permet de dicter une question. La reconnaissance française Vosk (environ 40 Mo) est téléchargée une seule fois puis traitée localement. Les réponses peuvent être lues avec la synthèse vocale Android. « Hey Jarvis » est facultatif : son activation démarre un service microphone en arrière-plan avec une notification persistante. Android peut toutefois arrêter ce service selon les réglages de batterie ; si l'application a été fermée par le système, la commande vocale est conservée jusqu'à la prochaine ouverture.
 
 Dans « Connexion du PC », renseigne l'adresse LAN du PC, par exemple `http://192.168.1.20:5000`, ainsi que sa clé d'accès.
 
@@ -68,3 +70,7 @@ Le mode Wi-Fi refuse les connexions sans cette clé. Ne partage pas le port 5000
 ## Modèle vocal
 
 Les fichiers du modèle Vosk présents localement dans `model-fr/` ne sont pas inclus dans ce dépôt. Ils ne sont pas utilisés par `ecoute.py`.
+
+## Identité visuelle
+
+Les éléments vectoriels de Jarvis (logo, icône, splash et mascotte) sont dans `interface/src/assets/branding/`. Le script `scripts/configure_android.py` applique également l'icône adaptative, la mascotte de démarrage et l'icône de notification au projet Android généré.
