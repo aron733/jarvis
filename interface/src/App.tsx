@@ -553,7 +553,7 @@ export default function App() {
             <button type="submit">Enregistrer</button>
           </form>
         </details>
-        <div className="version">V1.4.0 • Jarvis</div>
+        <div className="version">V1.4.1 • Jarvis</div>
       </aside>
 
       <main className="main">

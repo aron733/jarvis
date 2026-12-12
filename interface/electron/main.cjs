@@ -9,8 +9,16 @@ let appOrigin;
 const GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions";
 const GROQ_MODEL = "openai/gpt-oss-20b";
 
+function isAppOrigin(url) {
+  try {
+    return new URL(url).origin === appOrigin;
+  } catch {
+    return false;
+  }
+}
+
 function isTrustedAppFrame(event) {
-  return event.senderFrame?.url === appOrigin;
+  return isAppOrigin(event.senderFrame?.url ?? "");
 }
 
 function getGroqKeyPath() {
@@ -159,7 +167,7 @@ async function createWindow() {
     },
   });
   window.webContents.on("will-navigate", (event, url) => {
-    if (new URL(url).origin !== appOrigin) event.preventDefault();
+    if (!isAppOrigin(url)) event.preventDefault();
   });
 
   try {
@@ -178,10 +186,10 @@ async function createWindow() {
 
 app.whenReady().then(() => {
   session.defaultSession.setPermissionCheckHandler((_webContents, permission, origin) => (
-    permission === "media" && origin === appOrigin
+    permission === "media" && isAppOrigin(origin)
   ));
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback, details) => {
-    const isLocalApp = webContents.getURL() === appOrigin;
+    const isLocalApp = isAppOrigin(webContents.getURL());
     const requestsAudio = details?.mediaTypes?.includes("audio") ?? false;
     callback(isLocalApp && permission === "media" && requestsAudio);
   });
