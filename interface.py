@@ -1,19 +1,15 @@
 import tkinter as tk
 import subprocess
-import requests
 from tkinter import messagebox
+
+from groq_client import GroqAPIError, ask_groq
+
 
 def demander(question):
     try:
-        r = requests.post(
-            "http://localhost:11434/api/generate",
-            json={"model": "jarvis", "prompt": question, "stream": False},
-            timeout=30,
-        )
-        r.raise_for_status()
-        return r.json().get("response", "").strip() or "Monsieur, je n'ai rien reçu du modèle."
-    except requests.RequestException:
-        return "Monsieur, mon cerveau est déconnecté, vérifie Ollama."
+        return ask_groq(question)
+    except GroqAPIError as error:
+        return str(error)
 
 def envoyer(event=None):
     q = entree.get()

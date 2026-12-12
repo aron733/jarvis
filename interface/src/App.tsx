@@ -1,19 +1,28 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import "./App.css";
-import { getOfflineModelStatus, generateOfflineReply } from "./localModel";
 import { Capacitor } from "@capacitor/core";
 import { JarvisVoice } from "./voice";
 import { prepareDesktopSpeechModel, speakDesktopReply, transcribeDesktopRecording } from "./desktopVoice";
+import { askGroqWithApiKey } from "./groqApi";
 import jarvisLogo from "./assets/branding/jarvis-logo.svg";
 import jarvisMascot from "./assets/branding/jarvis-mascot.svg";
 type Msg = { role: "jarvis" | "toi"; text: string };
-type AiMode = "pc" | "offline";
 type IconName = "plus" | "folder" | "browser" | "plane" | "send" | "settings" | "mic" | "stop" | "speaker";
 
 const API_URL_STORAGE_KEY = "jarvis.apiUrl";
 const API_TOKEN_STORAGE_KEY = "jarvis.apiToken";
-const AI_MODE_STORAGE_KEY = "jarvis.aiMode";
+
+declare global {
+  interface Window {
+    jarvisSecureStorage?: {
+      hasGroqKey: () => Promise<boolean>;
+      saveGroqKey: (key: string) => Promise<{ stored: boolean }>;
+      deleteGroqKey: () => Promise<void>;
+      askGroq: (message: string) => Promise<string>;
+    };
+  }
+}
 
 function getDefaultApiUrl() {
   if (window.location.port === "5173" || window.location.port === "4173") {
@@ -76,16 +85,15 @@ export default function App() {
   const [messages, setMessages] = useState<Msg[]>([{ role: "jarvis", text: "À votre service, Monsieur." }]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
-  const [online, setOnline] = useState(false);
   const [apiUrl, setApiUrl] = useState(() => getStoredValue(API_URL_STORAGE_KEY, getDefaultApiUrl()));
   const [apiToken, setApiToken] = useState(() => getStoredValue(API_TOKEN_STORAGE_KEY, ""));
-  const [aiMode, setAiMode] = useState<AiMode>(() => getStoredValue(AI_MODE_STORAGE_KEY, getDefaultApiUrl() ? "pc" : "offline") as AiMode);
-  const [modelProgress, setModelProgress] = useState<number | null>(null);
+  const [groqApiKey, setGroqApiKey] = useState("");
+  const [groqKeyDraft, setGroqKeyDraft] = useState("");
+  const [groqKeySaved, setGroqKeySaved] = useState(false);
+  const groqConfigured = groqKeySaved || Boolean(groqApiKey);
   const [speechProgress, setSpeechProgress] = useState<number | null>(null);
   const [speechModelInstalled, setSpeechModelInstalled] = useState(false);
   const [speechError, setSpeechError] = useState("");
-  const [offlineModelInstalled, setOfflineModelInstalled] = useState(false);
-  const [storagePersistent, setStoragePersistent] = useState<boolean | null>(null);
   const [recording, setRecording] = useState(false);
   const [dictationStarting, setDictationStarting] = useState(false);
   const [wakeWordActive, setWakeWordActive] = useState(false);
@@ -103,39 +111,23 @@ export default function App() {
   const recordingTimeoutRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (!apiUrl || aiMode !== "pc") return;
-    const refreshStatus = async () => {
-      try {
-        const headers = apiToken ? { Authorization: `Bearer ${apiToken}` } : undefined;
-        const response = await fetch(`${apiUrl}/api/status`, { headers });
-        if (!response.ok) throw new Error("Status request failed");
-        const data = await response.json();
-        setOnline(Boolean(data.online));
-      } catch {
-        setOnline(false);
+    let active = true;
+    window.jarvisSecureStorage?.hasGroqKey().then(hasKey => {
+      if (active) setGroqKeySaved(hasKey);
+    }).catch(error => {
+      if (active) {
+        setMessages(current => [...current, {
+          role: "jarvis",
+          text: `La clé Groq enregistrée n'a pas pu être lue : ${error instanceof Error ? error.message : "erreur inconnue"}.`,
+        }]);
       }
-    };
-    refreshStatus();
-    const interval = window.setInterval(refreshStatus, 15000);
-    return () => window.clearInterval(interval);
-  }, [apiUrl, apiToken, aiMode]);
+    });
+    return () => { active = false; };
+  }, []);
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, loading]);
-
-  useEffect(() => {
-    if (aiMode !== "offline") return;
-    let active = true;
-    getOfflineModelStatus().then(status => {
-      if (!active) return;
-      setOfflineModelInstalled(status.installed);
-      setStoragePersistent(status.storagePersistent);
-    }).catch(() => {
-      if (active) setOfflineModelInstalled(false);
-    });
-    return () => { active = false; };
-  }, [aiMode]);
 
   useEffect(() => {
     if (!isAndroid) return;
@@ -219,29 +211,18 @@ export default function App() {
     setLoading(true);
     setMessages(m => [...m, { role: "toi", text: q }]);
     setInput("");
-    setModelProgress(null);
     try {
       let reply: string;
-      if (aiMode === "offline") {
-        reply = await generateOfflineReply(q, progress => {
-          setModelProgress(progress);
-          if (progress === 100) setOfflineModelInstalled(true);
-        });
+      if (isDesktopApp && groqKeySaved) {
+        if (!window.jarvisSecureStorage) throw new Error("Le stockage sécurisé Groq est indisponible.");
+        reply = await window.jarvisSecureStorage.askGroq(q);
       } else {
-        if (!apiUrl) throw new Error("Configure d'abord l'adresse du serveur Jarvis.");
-        const headers: Record<string, string> = { "Content-Type": "application/json" };
-        if (apiToken) headers.Authorization = `Bearer ${apiToken}`;
-        const res = await fetch(`${apiUrl}/api/chat`, {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ message: q }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error);
-        reply = data.reply;
+        if (!groqApiKey) throw new Error("Ajoute ta clé API Groq dans les paramètres avant de discuter.");
+        reply = await askGroqWithApiKey(q, groqApiKey);
       }
 
       setMessages(m => [...m, { role: "jarvis", text: reply }]);
+      await executerActionDemandee(q);
       if (voiceAvailable && (fromVoice || speakReplies)) {
         try {
           if (isAndroid) await JarvisVoice.speak({ text: reply });
@@ -254,18 +235,13 @@ export default function App() {
         }
       }
     } catch (error) {
-      const reply = aiMode === "offline"
-        ? `Le modèle hors ligne n'a pas pu démarrer : ${error instanceof Error ? error.message : "erreur inconnue"}. Vérifie la connexion pour le premier téléchargement et l'espace disponible.`
-        : error instanceof Error && error.message !== "Failed to fetch"
+      const reply = error instanceof Error && error.message !== "Failed to fetch"
           ? error.message
-          : apiUrl
-            ? "Monsieur, le serveur Jarvis ne répond pas ou la clé d'accès est invalide."
-            : "Monsieur, configure l'adresse du PC dans les paramètres de connexion.";
+          : "Groq ne répond pas. Vérifie ta connexion Internet et ta clé API.";
       setMessages(m => [...m, { role: "jarvis", text: reply }]);
     } finally {
       loadingRef.current = false;
       setLoading(false);
-      setModelProgress(null);
       const queuedVoice = queuedVoiceRef.current;
       queuedVoiceRef.current = null;
       if (queuedVoice) window.setTimeout(() => void envoyerTexte(queuedVoice, true), 0);
@@ -418,16 +394,6 @@ export default function App() {
     }
   }
 
-  function choisirMode(mode: AiMode) {
-    setAiMode(mode);
-    setOnline(false);
-    try {
-      localStorage.setItem(AI_MODE_STORAGE_KEY, mode);
-    } catch {
-      setMessages(m => [...m, { role: "jarvis", text: "Impossible de mémoriser le mode choisi sur cet appareil." }]);
-    }
-  }
-
   async function lancer(action: "files" | "firefox" | "telegram") {
     try {
       if (!apiUrl) throw new Error("Adresse du serveur absente.");
@@ -444,6 +410,42 @@ export default function App() {
     }
   }
 
+  async function executerActionDemandee(message: string) {
+    const lowered = message.toLowerCase();
+    if (!/\b(ouvre|ouvrir|lance|lancer|démarre|démarrer|open|start)\b/.test(lowered)) return;
+    const action = lowered.includes("firefox")
+      ? "firefox"
+      : lowered.includes("telegram")
+        ? "telegram"
+        : lowered.includes("fichier") || lowered.includes("dossier")
+          ? "files"
+          : null;
+    if (!action) return;
+    if (!apiUrl) {
+      setMessages(current => [...current, {
+        role: "jarvis",
+        text: "Pour exécuter cette action sur le PC, configure d'abord sa connexion dans les paramètres.",
+      }]);
+      return;
+    }
+
+    try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (apiToken) headers.Authorization = `Bearer ${apiToken}`;
+      const response = await fetch(`${apiUrl}/api/action`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ action }),
+      });
+      if (!response.ok) throw new Error("Action locale refusée.");
+    } catch {
+      setMessages(current => [...current, {
+        role: "jarvis",
+        text: "La réponse vient de Groq, mais l'action sur le PC a échoué. Vérifie la connexion du PC.",
+      }]);
+    }
+  }
+
   function enregistrerConnexion(event: FormEvent) {
     event.preventDefault();
     const trimmedUrl = serverDraft.trim().replace(/\/+$/, "");
@@ -451,12 +453,57 @@ export default function App() {
     const trimmedToken = tokenDraft.trim();
     setApiUrl(normalizedUrl);
     setApiToken(trimmedToken);
-    setOnline(false);
     try {
       localStorage.setItem(API_URL_STORAGE_KEY, normalizedUrl);
       localStorage.setItem(API_TOKEN_STORAGE_KEY, trimmedToken);
     } catch {
       setMessages(m => [...m, { role: "jarvis", text: "Impossible de mémoriser les paramètres sur cet appareil." }]);
+    }
+  }
+
+  async function enregistrerCleGroq(event: FormEvent) {
+    event.preventDefault();
+    const key = groqKeyDraft.trim();
+    if (!key.startsWith("gsk_") || key.length > 256) {
+      setMessages(current => [...current, {
+        role: "jarvis",
+        text: "Cette clé ne ressemble pas à une clé API Groq valide.",
+      }]);
+      return;
+    }
+
+    try {
+      const storageResult = isDesktopApp
+        ? await window.jarvisSecureStorage?.saveGroqKey(key)
+        : undefined;
+      setGroqApiKey(storageResult?.stored ? "" : key);
+      setGroqKeyDraft("");
+      setGroqKeySaved(Boolean(storageResult?.stored));
+      setMessages(current => [...current, {
+        role: "jarvis",
+        text: storageResult?.stored
+          ? "Clé Groq enregistrée dans le stockage sécurisé de cet ordinateur."
+          : "Clé Groq active pour cette session seulement. Elle ne sera pas conservée après fermeture.",
+      }]);
+    } catch (error) {
+      setMessages(current => [...current, {
+        role: "jarvis",
+        text: `La clé n'a pas pu être enregistrée : ${error instanceof Error ? error.message : "erreur inconnue"}.`,
+      }]);
+    }
+  }
+
+  async function supprimerCleGroq() {
+    try {
+      if (isDesktopApp) await window.jarvisSecureStorage?.deleteGroqKey();
+      setGroqApiKey("");
+      setGroqKeyDraft("");
+      setGroqKeySaved(false);
+    } catch (error) {
+      setMessages(current => [...current, {
+        role: "jarvis",
+        text: `La clé enregistrée n'a pas pu être supprimée : ${error instanceof Error ? error.message : "erreur inconnue"}.`,
+      }]);
     }
   }
 
@@ -466,12 +513,7 @@ export default function App() {
         <div className="logo"><img src={jarvisLogo} alt="Jarvis Vokyvo" /></div>
         <div className="core"><div className="ring"></div><div className="ring2"></div><img className="mascot" src={jarvisMascot} alt="" /></div>
         <p className="subtitle">Assistant personnel d'Aron<br/>Créateur de Vokyvo</p>
-        <div className="mode-toggle" role="group" aria-label="Mode de réponse">
-          <button type="button" className={aiMode === "pc" ? "selected" : ""} onClick={() => choisirMode("pc")}>PC / Wi-Fi</button>
-          <button type="button" className={aiMode === "offline" ? "selected" : ""} onClick={() => choisirMode("offline")}>Hors ligne</button>
-        </div>
-        {aiMode === "offline" && <p className="mode-hint">{offlineModelInstalled ? "Modèle local conservé sur cet appareil." : "Premier usage : téléchargement du modèle (environ 1,2 à 1,7 Go)."}</p>}
-        {aiMode === "offline" && storagePersistent === false && <p className="mode-hint warning">Le stockage peut être effacé par Android. Garde assez d'espace libre.</p>}
+        <p className="mode-hint">Toutes les réponses passent par l'API Groq via Internet. L'utilisation peut être facturée.</p>
         {voiceAvailable && <div className="voice-settings">
           <button type="button" className={`voice-toggle ${speakReplies ? "selected" : ""}`} onClick={() => setSpeakReplies(value => !value)}>
             <Icon name="speaker" /> Réponses vocales <span>{speakReplies ? "Activées" : "Désactivées"}</span>
@@ -488,7 +530,21 @@ export default function App() {
           <button onClick={() => lancer("telegram")}><Icon name="plane" /> Telegram</button>
         </div>
         <details className="connection-settings">
-          <summary><Icon name="settings" /> Connexion du PC</summary>
+          <summary><Icon name="settings" /> API et connexion du PC</summary>
+          <form onSubmit={enregistrerCleGroq}>
+            <label htmlFor="jarvis-groq-key">Clé API Groq</label>
+            <input
+              id="jarvis-groq-key"
+              type="password"
+              autoComplete="new-password"
+              value={groqKeyDraft}
+              onChange={event => setGroqKeyDraft(event.target.value)}
+              placeholder={groqConfigured ? "Clé enregistrée" : "gsk_…"}
+            />
+            <p className="mode-hint">{groqKeySaved ? "Clé chiffrée dans le stockage sécurisé de l'ordinateur." : "La clé n'est jamais inscrite dans le code ; sans stockage sécurisé, elle reste en mémoire pour cette session."}</p>
+            <button type="submit">Enregistrer la clé</button>
+            {groqConfigured && <button type="button" onClick={() => void supprimerCleGroq()}>Supprimer la clé</button>}
+          </form>
           <form onSubmit={enregistrerConnexion}>
             <label htmlFor="jarvis-server">Adresse du serveur</label>
             <input id="jarvis-server" value={serverDraft} onChange={event => setServerDraft(event.target.value)} placeholder="http://192.168.1.20:5000" />
@@ -497,19 +553,19 @@ export default function App() {
             <button type="submit">Enregistrer</button>
           </form>
         </details>
-        <div className="version">V1.3.1 • Jarvis</div>
+        <div className="version">V1.4.0 • Jarvis</div>
       </aside>
 
       <main className="main">
         <header>
           <div><h1>Bonsoir, Monsieur.</h1><p>Que puis-je faire pour Vokyvo ?</p></div>
-          <div className={`status ${aiMode === "offline" || online ? "" : "offline"}`}><span className="dot" /> {aiMode === "offline" ? "MODE LOCAL" : online ? "PC CONNECTÉ" : "PC HORS LIGNE"}</div>
+          <div className={`status ${groqConfigured ? "" : "offline"}`}><span className="dot" /> {groqConfigured ? "GROQ CONFIGURÉ" : "CLÉ GROQ REQUISE"}</div>
         </header>
         <div className="chat">
           {messages.map((m,i)=>(
             <div key={i} className={`msg ${m.role}`}><b>{m.role==="jarvis" ? "JARVIS" : "TOI"}</b><p>{m.text}</p></div>
           ))}
-          {loading && <div className="msg jarvis"><p><span className="typing">● ● ●</span> {aiMode === "offline" ? modelProgress === null ? "Préparation du modèle local..." : `Téléchargement du modèle : ${modelProgress}%` : "Jarvis réfléchit..."}</p></div>}
+          {loading && <div className="msg jarvis"><p><span className="typing">● ● ●</span> Jarvis consulte Groq...</p></div>}
           {speechProgress !== null && speechProgress < 100 && <div className="msg jarvis"><p>Installation unique du modèle vocal : {speechProgress}%</p></div>}
           {speechError && <div className="msg jarvis"><p>Modèle vocal : {speechError}</p></div>}
           <div ref={chatEndRef} />

@@ -13,7 +13,6 @@ from pathlib import Path, PurePosixPath
 
 from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 from flask_cors import CORS
-import requests
 
 app = Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 12 * 1024 * 1024
@@ -33,8 +32,6 @@ CORS(
     },
 )
 
-MODEL = "jarvis"
-OLLAMA_URL = "http://localhost:11434"
 WEB_DIST = Path(os.environ["JARVIS_WEB_DIST"]) if os.getenv("JARVIS_WEB_DIST") else None
 SPEECH_MODEL_NAME = "vosk-model-small-fr-0.22"
 SPEECH_MODEL_URL = f"https://alphacephei.com/vosk/models/{SPEECH_MODEL_NAME}.zip"
@@ -46,25 +43,6 @@ _speech_model_lock = threading.Lock()
 _recognition_lock = threading.Lock()
 _speech_state = {"downloading": False, "progress": 0, "error": ""}
 _vosk_model = None
-
-
-def ollama_status():
-    try:
-        response = requests.get(f"{OLLAMA_URL}/api/tags", timeout=2)
-        return response.status_code == 200
-    except requests.RequestException:
-        return False
-
-
-def ask_jarvis(message):
-    response = requests.post(
-        f"{OLLAMA_URL}/api/generate",
-        json={"model": MODEL, "prompt": message, "stream": False},
-        timeout=30,
-    )
-    response.raise_for_status()
-    data = response.json()
-    return data.get("response", "").strip() or "Monsieur, je n'ai rien reçu du modèle."
 
 
 def run_action(action):
@@ -289,35 +267,6 @@ def voice_speak():
     if result.returncode or not result.stdout:
         return jsonify({"error": "Le moteur vocal n'a pas pu générer la réponse."}), 500
     return send_file(io.BytesIO(result.stdout), mimetype="audio/wav")
-
-
-@app.route("/api/chat", methods=["POST"])
-def chat():
-    body = request.get_json(silent=True) or {}
-    message = body.get("message", "").strip()
-    if not message:
-        return jsonify({"error": "Le message ne peut pas être vide."}), 400
-
-    try:
-        reply = ask_jarvis(message)
-    except requests.RequestException:
-        reply = "Monsieur, mon cerveau est déconnecté. Vérifie Ollama."
-
-    action_performed = None
-    lowered = message.lower()
-    if "firefox" in lowered:
-        action_performed = "firefox" if run_action("firefox") else None
-    elif "telegram" in lowered:
-        action_performed = "telegram" if run_action("telegram") else None
-    elif "fichier" in lowered or "dossier" in lowered:
-        action_performed = "files" if run_action("files") else None
-
-    return jsonify({"reply": reply, "action": action_performed})
-
-
-@app.route("/api/status", methods=["GET"])
-def status():
-    return jsonify({"online": ollama_status(), "model": MODEL})
 
 
 @app.route("/api/action", methods=["POST"])

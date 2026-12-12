@@ -3,6 +3,9 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from groq_client import GroqAPIError, ask_groq
+
+
 def parler(texte):
     print(f"Jarvis : {texte}")
     subprocess.run(
@@ -11,15 +14,11 @@ def parler(texte):
         stderr=subprocess.DEVNULL,
     )
 
-def demander_ollama(question):
-    result = subprocess.run(
-        ["ollama", "run", "jarvis", question],
-        capture_output=True,
-        text=True,
-    )
-    if result.returncode != 0:
-        return "Monsieur, mon cerveau est déconnecté. Vérifie Ollama."
-    return result.stdout.strip() or "Monsieur, je n'ai rien reçu du modèle."
+def demander(question):
+    try:
+        return ask_groq(question)
+    except GroqAPIError as error:
+        return str(error)
 
 def lancer_application(app):
     if shutil.which(app):
@@ -70,4 +69,4 @@ while True:
     if action:
         parler(action)
     else:
-        parler(demander_ollama(question))
+        parler(demander(question))
