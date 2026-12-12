@@ -11,7 +11,7 @@ import wave
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from flask import Flask, abort, jsonify, request, send_from_directory
+from flask import Flask, abort, jsonify, request, send_file, send_from_directory
 from flask_cors import CORS
 import requests
 
@@ -223,8 +223,12 @@ def transcribe_wav(audio_bytes):
 
     with _recognition_lock:
         recognizer = KaldiRecognizer(get_vosk_model(), 16000)
-        recognizer.AcceptWaveform(pcm_data)
-        return json.loads(recognizer.FinalResult()).get("text", "").strip()
+        segments = []
+        for offset in range(0, len(pcm_data), 8000):
+            if recognizer.AcceptWaveform(pcm_data[offset : offset + 8000]):
+                segments.append(json.loads(recognizer.Result()).get("text", ""))
+        segments.append(json.loads(recognizer.FinalResult()).get("text", ""))
+        return " ".join(segment for segment in segments if segment).strip()
 
 
 def is_loopback_request():
@@ -257,6 +261,34 @@ def voice_transcribe():
     except Exception as error:
         return jsonify({"error": f"Reconnaissance vocale impossible : {error}"}), 500
     return jsonify({"text": text})
+
+
+@app.route("/api/voice/speak", methods=["POST"])
+def voice_speak():
+    if not is_loopback_request():
+        return jsonify({"error": "La synthèse vocale est réservée à l'application locale."}), 403
+    body = request.get_json(silent=True) or {}
+    text = body.get("text")
+    if not isinstance(text, str) or not text.strip():
+        return jsonify({"error": "Le texte à lire ne peut pas être vide."}), 400
+    if len(text) > 2000:
+        return jsonify({"error": "Le texte à lire est trop long."}), 400
+
+    speaker = shutil.which("espeak-ng")
+    if not speaker:
+        return jsonify({"error": "Le moteur vocal eSpeak NG n'est pas installé."}), 503
+    try:
+        result = subprocess.run(
+            [speaker, "-v", "fr", "--stdout", text.strip()],
+            capture_output=True,
+            timeout=30,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return jsonify({"error": "La synthèse vocale a dépassé le délai autorisé."}), 504
+    if result.returncode or not result.stdout:
+        return jsonify({"error": "Le moteur vocal n'a pas pu générer la réponse."}), 500
+    return send_file(io.BytesIO(result.stdout), mimetype="audio/wav")
 
 
 @app.route("/api/chat", methods=["POST"])

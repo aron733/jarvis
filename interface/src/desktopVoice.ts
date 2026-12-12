@@ -123,16 +123,80 @@ export async function transcribeDesktopRecording(blob: Blob, apiUrl: string, tok
   return String(data.text || "").trim();
 }
 
-export function speakDesktopReply(text: string) {
-  if (!window.speechSynthesis) {
-    return Promise.reject(new Error("La synthèse vocale n'est pas disponible sur ce système."));
+async function loadAvailableVoices(synthesis: SpeechSynthesis) {
+  const voices = synthesis.getVoices();
+  if (voices.length) return voices;
+
+  return new Promise<SpeechSynthesisVoice[]>(resolve => {
+    const timeout = window.setTimeout(() => {
+      synthesis.removeEventListener("voiceschanged", load);
+      resolve(synthesis.getVoices());
+    }, 1500);
+    const load = () => {
+      window.clearTimeout(timeout);
+      synthesis.removeEventListener("voiceschanged", load);
+      resolve(synthesis.getVoices());
+    };
+    synthesis.addEventListener("voiceschanged", load);
+  });
+}
+
+function playAudioResponse(blob: Blob) {
+  const url = URL.createObjectURL(blob);
+  const audio = new Audio(url);
+  return new Promise<void>((resolve, reject) => {
+    const cleanup = () => URL.revokeObjectURL(url);
+    audio.addEventListener("ended", () => {
+      cleanup();
+      resolve();
+    }, { once: true });
+    audio.addEventListener("error", () => {
+      cleanup();
+      reject(new Error("La lecture de la réponse vocale a échoué."));
+    }, { once: true });
+    audio.play().catch(error => {
+      cleanup();
+      reject(error);
+    });
+  });
+}
+
+async function speakWithEspeak(text: string, apiUrl: string, token: string) {
+  const response = await fetch(`${apiUrl}/api/voice/speak`, {
+    method: "POST",
+    headers: { ...authHeaders(token), "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  if (response.status === 403 || response.status === 503 || response.status === 404) return false;
+  if (!response.ok) {
+    const data = await response.json();
+    throw new Error(data.error || "La synthèse vocale locale a échoué.");
   }
-  window.speechSynthesis.cancel();
+  await playAudioResponse(await response.blob());
+  return true;
+}
+
+export async function speakDesktopReply(text: string, apiUrl: string, token: string) {
+  const synthesis = window.speechSynthesis;
+  if (!synthesis) {
+    if (apiUrl && await speakWithEspeak(text, apiUrl, token)) return;
+    throw new Error("La synthèse vocale n'est pas disponible sur ce système.");
+  }
+  const voices = await loadAvailableVoices(synthesis);
+  const frenchVoice = voices.find(voice => voice.lang.toLowerCase().startsWith("fr"));
+  if (!frenchVoice && apiUrl && await speakWithEspeak(text, apiUrl, token)) return;
+  const voice = frenchVoice ?? voices.find(candidate => candidate.default) ?? voices[0];
+  if (!voice) {
+    throw new Error("Aucune voix système n'est installée. Installe une voix française dans les paramètres de l'ordinateur.");
+  }
+
+  synthesis.cancel();
   return new Promise<void>((resolve, reject) => {
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = "fr-FR";
+    utterance.voice = voice;
+    utterance.lang = voice.lang || "fr-FR";
     utterance.onend = () => resolve();
-    utterance.onerror = () => reject(new Error("Aucune voix française du système n'est disponible."));
-    window.speechSynthesis.speak(utterance);
+    utterance.onerror = event => reject(new Error(`La synthèse vocale a échoué (${event.error}).`));
+    synthesis.speak(utterance);
   });
 }

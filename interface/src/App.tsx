@@ -245,7 +245,7 @@ export default function App() {
       if (voiceAvailable && (fromVoice || speakReplies)) {
         try {
           if (isAndroid) await JarvisVoice.speak({ text: reply });
-          else await speakDesktopReply(reply);
+          else await speakDesktopReply(reply, apiUrl, apiToken);
         } catch (error) {
           setMessages(m => [...m, {
             role: "jarvis",
@@ -497,7 +497,7 @@ export default function App() {
             <button type="submit">Enregistrer</button>
           </form>
         </details>
-        <div className="version">V1.3.0 • Jarvis</div>
+        <div className="version">V1.3.1 • Jarvis</div>
       </aside>
 
       <main className="main">
